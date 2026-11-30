@@ -97,6 +97,24 @@ covariance.
 
     .. autofunction:: corr_to_cov
 
+        Pass standard deviations in the same asset order as both axes of the
+        correlation matrix. The function uses their values by position, even
+        when the standard deviations are a labeled pandas Series.
+
+        Align the Series before calling the function when the orders differ:
+
+        .. code-block:: python
+
+            import pandas as pd
+            from pypfopt.risk_models import corr_to_cov
+
+            assets = ["Asset A", "Asset B"]
+            corr = pd.DataFrame([[1.0, 0.5], [0.5, 1.0]], index=assets, columns=assets)
+            stdevs = pd.Series({"Asset B": 0.30, "Asset A": 0.10})
+
+            cov = corr_to_cov(corr, stdevs.loc[corr.columns])
+            # Diagonal variances in matrix order: 0.01, 0.09.
+
 
 
 Shrinkage estimators
