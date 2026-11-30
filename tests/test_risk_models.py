@@ -195,7 +195,8 @@ def test_corr_to_cov():
     df = get_data()
     rets = risk_models.returns_from_prices(df).dropna()
     test_corr = risk_models.cov_to_corr(rets.cov())
-    new_cov = risk_models.corr_to_cov(test_corr, rets.std())
+    stdevs = rets.std().iloc[::-1]
+    new_cov = risk_models.corr_to_cov(test_corr, stdevs.loc[test_corr.columns])
     pd.testing.assert_frame_equal(new_cov, rets.cov())
 
     with pytest.warns(RuntimeWarning) as w:
