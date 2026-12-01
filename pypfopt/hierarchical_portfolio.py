@@ -277,6 +277,12 @@ def _erc_weights_ccd(cov: np.ndarray, tol: float = 1e-12, max_iter: int = 500) -
     if n == 1:
         return np.array([1.0])
 
+    # The ERC solution is invariant to multiplying the covariance matrix by
+    # a positive scalar. Normalize its scale so the absolute convergence test
+    # behaves consistently whether returns are expressed as decimals or
+    # percentage points.
+    cov = cov / np.max(np.diag(cov))
+
     b = 1.0 / n  # equal risk budget
     w = np.ones(n) / n
     for _ in range(max_iter):
