@@ -64,6 +64,14 @@ class TestERCWeightsCCD:
         w = _erc_weights_ccd(cov)
         assert_allclose(w.sum(), 1.0, atol=1e-12)
 
+    def test_scale_invariance_for_decimal_and_percentage_covariance(self):
+        """Covariance units must not affect ERC weights or convergence."""
+        cov = 1e-4 * np.array([[1.0, -0.985], [-0.985, 1.0]])
+        weights = [_erc_weights_ccd(scale * cov) for scale in (1, 10_000)]
+
+        assert_allclose(weights[0], [0.5, 0.5], atol=1e-8)
+        assert_allclose(weights[1], weights[0], atol=1e-8)
+
     def test_diagonal_analytic_solution(self):
         """For diagonal Σ, ERC gives w_i ∝ 1/σ_i (inverse-vol)."""
         vols = np.array([0.1, 0.3])
