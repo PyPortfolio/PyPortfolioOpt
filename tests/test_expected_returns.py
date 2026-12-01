@@ -299,3 +299,36 @@ def test_log_return_passthrough():
         except AssertionError:
             return
         assert False
+
+
+def test_mean_historical_return_log_returns_compounding():
+    # log returns add up over time, so compounding them with (1 + r) understates
+    # the growth. The compounded log return should match the CAGR from simple returns.
+    df = get_data()
+    mu_simple = expected_returns.mean_historical_return(df)
+    mu_log = expected_returns.mean_historical_return(df, log_returns=True)
+    pd.testing.assert_series_equal(mu_simple, mu_log)
+
+    # a price that doubles over one year has a CAGR of 100% either way
+    prices = pd.DataFrame({"A": np.linspace(100, 200, 253)})
+    mu = expected_returns.mean_historical_return(prices, log_returns=True)
+    np.testing.assert_almost_equal(mu["A"], 1.0)
+
+
+def test_ema_historical_return_log_returns_compounding():
+    df = get_data()
+    log_rets = expected_returns.returns_from_prices(df, log_returns=True)
+    expected = np.exp(log_rets.ewm(span=500).mean().iloc[-1] * 252) - 1
+    mu = expected_returns.ema_historical_return(df, log_returns=True)
+    pd.testing.assert_series_equal(mu, expected)
+
+
+def test_capm_return_log_returns_compounding():
+    df = get_data()
+    log_rets = expected_returns.returns_from_prices(df, log_returns=True)
+    mkt = log_rets.mean(axis=1)
+    cov = log_rets.assign(mkt=mkt).cov()
+    betas = (cov["mkt"] / cov.loc["mkt", "mkt"]).drop("mkt")
+    expected = betas * (np.exp(mkt.mean() * 252) - 1)
+    mu = expected_returns.capm_return(df, log_returns=True)
+    pd.testing.assert_series_equal(mu, expected, check_names=False)
