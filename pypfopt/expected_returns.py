@@ -166,6 +166,9 @@ def mean_historical_return(
 
     _check_returns(returns)
     if compounding:
+        if log_returns and not returns_data:
+            # log returns add up over time, so they compound with exp, not (1 + r)
+            return np.exp(returns.mean() * frequency) - 1
         return (1 + returns).prod() ** (frequency / returns.count()) - 1
     else:
         return returns.mean() * frequency
@@ -218,6 +221,8 @@ def ema_historical_return(
 
     _check_returns(returns)
     if compounding:
+        if log_returns and not returns_data:
+            return np.exp(returns.ewm(span=span).mean().iloc[-1] * frequency) - 1
         return (1 + returns.ewm(span=span).mean().iloc[-1]) ** frequency - 1
     else:
         return returns.ewm(span=span).mean().iloc[-1] * frequency
@@ -304,7 +309,9 @@ def capm_return(
     betas = cov["mkt"] / cov.loc["mkt", "mkt"]
     betas = betas.drop("mkt")
     # Find mean market return on a given time period
-    if compounding:
+    if compounding and log_returns and not returns_data:
+        mkt_mean_ret = np.exp(returns["mkt"].mean() * frequency) - 1
+    elif compounding:
         mkt_mean_ret = (1 + returns["mkt"]).prod() ** (
             frequency / returns["mkt"].count()
         ) - 1
