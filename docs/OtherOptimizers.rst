@@ -36,6 +36,17 @@ The advantages of this are that it does not require the inversion of the covaria
 matrix as with traditional mean-variance optimization, and seems to produce diverse
 portfolios that perform well out of sample.
 
+Plain HRP can put a large weight on a single low-volatility asset. To limit this, pass
+``weight_bounds`` in the same form as ``EfficientFrontier``::
+
+    hrp = HRPOpt(returns, weight_bounds=(0.02, 0.10))
+    weights = hrp.optimize()
+
+The bounds are enforced inside the recursive bisection, following the constrained HRP of
+Pfitzinger and Katzke [3]_: at each split, the share given to each sub-cluster is
+clipped so that the cluster's weight stays between the sums of its assets' lower and upper
+bounds. The lower bounds must add up to at most 1 and the upper bounds to at least 1.
+
 .. image:: ../media/dendrogram.png
    :width: 80%
    :align: center
@@ -118,3 +129,4 @@ References
 
 .. [1] López de Prado, M. (2016). `Building Diversified Portfolios that Outperform Out of Sample <https://papers.ssrn.com/sol3/papers.cfm?abstract_id=2708678>`_. The Journal of Portfolio Management, 42(4), 59–69.
 .. [2] Bailey and Loópez de Prado (2013). `An Open-Source Implementation of the Critical-Line Algorithm for Portfolio Optimization <https://papers.ssrn.com/sol3/papers.cfm?abstract_id=2197616>`_ 
+.. [3] Pfitzinger, J. and Katzke, N. (2019). `A Constrained Hierarchical Risk Parity Algorithm with Cluster-based Capital Allocation <https://ideas.repec.org/p/sza/wpaper/wpapers328.html>`_. Stellenbosch University, Department of Economics, Working Paper 14/2019.
