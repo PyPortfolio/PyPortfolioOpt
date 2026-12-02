@@ -51,7 +51,7 @@ class HRPOpt(BaseOptimizer):
     - ``save_weights_to_file()`` saves the weights to csv, json, or txt.
     """
 
-    def __init__(self, returns=None, cov_matrix=None):
+    def __init__(self, returns=None, cov_matrix=None, weight_bounds=(0, 1)):
         """
         Parameters
         ----------
@@ -59,6 +59,11 @@ class HRPOpt(BaseOptimizer):
             asset historical returns
         cov_matrix : pd.DataFrame
             covariance of asset returns
+        weight_bounds : tuple OR tuple list, optional
+            minimum and maximum weight of each asset OR single min/max pair
+            if all identical, defaults to (0, 1). The bounds are applied with
+            the constrained HRP of Pfitzinger and Katzke (2019), so the result stays a
+            hierarchical risk parity portfolio. Lower bounds must be >= 0.
 
         Raises
         ------
@@ -80,6 +85,32 @@ class HRPOpt(BaseOptimizer):
         else:
             tickers = list(returns.columns)
         super().__init__(len(tickers), tickers)
+        self.lower_bounds, self.upper_bounds = self._parse_bounds(weight_bounds)
+
+    def _parse_bounds(self, weight_bounds):
+        """
+        Turn ``weight_bounds`` into a lower and upper bound per ticker,
+        and check that a fully invested portfolio can meet them.
+        """
+        if len(weight_bounds) == self.n_assets and not np.isscalar(weight_bounds[0]):
+            bounds = np.array(weight_bounds, dtype=float)
+        elif len(weight_bounds) == 2:
+            bounds = np.array([weight_bounds] * self.n_assets, dtype=float)
+        else:
+            raise TypeError(
+                "weight_bounds must be a pair (lower bound, upper bound) OR a collection of bounds for each asset"
+            )
+        lower = pd.Series(bounds[:, 0], index=self.tickers)
+        upper = pd.Series(bounds[:, 1], index=self.tickers)
+
+        if (lower < 0).any() or (lower > upper).any():
+            raise ValueError("each bound must satisfy 0 <= lower <= upper")
+        if lower.sum() > 1 or upper.sum() < 1:
+            raise ValueError(
+                "weight_bounds are infeasible: the lower bounds must add up to at most 1 "
+                "and the upper bounds to at least 1"
+            )
+        return lower, upper
 
     @staticmethod
     def _get_cluster_var(cov, cluster_items):
@@ -122,10 +153,15 @@ class HRPOpt(BaseOptimizer):
         return sch.to_tree(link, rd=False).pre_order()
 
     @staticmethod
-    def _raw_hrp_allocation(cov, ordered_tickers):
+    def _raw_hrp_allocation(cov, ordered_tickers, lower_bounds=None, upper_bounds=None):
         """
         Given the clusters, compute the portfolio that minimises risk by
         recursively traversing the hierarchical tree from the top.
+
+        If bounds are given, the split between each pair of clusters is clipped so
+        that every cluster's weight stays between the sum of its assets' lower and
+        upper bounds (Pfitzinger and Katzke, 2019). Going down to single assets, this keeps
+        every weight within its own bounds.
 
         Parameters
         ----------
@@ -133,6 +169,10 @@ class HRPOpt(BaseOptimizer):
             covariance matrix
         ordered_tickers : str list
             list of tickers ordered by distance
+        lower_bounds : pd.Series, optional
+            minimum weight of each ticker
+        upper_bounds : pd.Series, optional
+            maximum weight of each ticker
 
         Returns
         -------
@@ -157,6 +197,18 @@ class HRPOpt(BaseOptimizer):
                 first_variance = HRPOpt._get_cluster_var(cov, first_cluster)
                 second_variance = HRPOpt._get_cluster_var(cov, second_cluster)
                 alpha = 1 - first_variance / (first_variance + second_variance)
+
+                if lower_bounds is not None:
+                    # weight of the parent cluster (all its assets have the same w so far)
+                    parent = w[first_cluster[0]]
+                    first_min = lower_bounds[first_cluster].sum() / parent
+                    first_max = upper_bounds[first_cluster].sum() / parent
+                    second_min = lower_bounds[second_cluster].sum() / parent
+                    second_max = upper_bounds[second_cluster].sum() / parent
+                    alpha = min(
+                        max(alpha, first_min, 1 - second_max), first_max, 1 - second_min
+                    )
+
                 w[first_cluster] *= alpha  # weight 1
                 w[second_cluster] *= 1 - alpha  # weight 2
         return w
@@ -195,7 +247,9 @@ class HRPOpt(BaseOptimizer):
         self.clusters = sch.linkage(dist, linkage_method)
         sort_ix = HRPOpt._get_quasi_diag(self.clusters)
         ordered_tickers = corr.index[sort_ix].tolist()
-        hrp = HRPOpt._raw_hrp_allocation(cov, ordered_tickers)
+        hrp = HRPOpt._raw_hrp_allocation(
+            cov, ordered_tickers, self.lower_bounds, self.upper_bounds
+        )
         weights = collections.OrderedDict(hrp.sort_index())
         self.set_weights(weights)
         return weights
