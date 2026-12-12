@@ -11,6 +11,16 @@ from pypfopt.black_litterman import (
 from tests.utilities_for_tests import get_data, get_market_caps, resource
 
 
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_default_omega_relative_views(dtype):
+    cov = np.array([[2, 1, 0], [1, 3, 1], [0, 1, 4]], dtype=dtype)
+    picks = np.array([[1, -1, 0], [0, 0, 1]], dtype=dtype)
+    expected = np.diag(np.diag(0.05 * picks @ cov @ picks.T))
+    result = BlackLittermanModel.default_omega(cov, picks, 0.05)
+    assert result.dtype == expected.dtype
+    np.testing.assert_allclose(result, expected, rtol=1e-6)
+
+
 def test_input_errors():
     df = get_data()
     S = risk_models.sample_cov(df)
