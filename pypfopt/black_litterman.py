@@ -374,6 +374,16 @@ class BlackLittermanModel(BaseOptimizer):
         np.ndarray
             KxK diagonal uncertainty matrix
         """
+        # Only the diagonal is needed, so avoid forming the full KxK product.
+        if (
+            type(P) is np.ndarray
+            and type(cov_matrix) is np.ndarray
+            and P.ndim == cov_matrix.ndim == 2
+            and P.dtype.kind in "fc"
+            and cov_matrix.dtype.kind in "fc"
+        ):
+            projected = tau * P @ cov_matrix
+            return np.diag(np.einsum("ij,ij->i", projected, P))
         return np.diag(np.diag(tau * P @ cov_matrix @ P.T))
 
     @staticmethod
