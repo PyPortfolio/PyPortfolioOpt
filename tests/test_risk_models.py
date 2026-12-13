@@ -227,10 +227,7 @@ def test_covariance_estimators_accept_two_returns(method, returns_data):
     [
         {"A": [0.01, 0.02, 0.04], "B": [np.nan, 0.03, np.nan]},
         {"A": [0.01, 0.02, np.nan], "B": [np.nan, 0.03, 0.04]},
-        {
-            "A": [0.01, 0.02, np.nan, np.nan],
-            "B": [np.nan, np.nan, 0.03, 0.04],
-        },
+        {"A": [0.01, 0.02, np.nan, np.nan], "B": [np.nan, np.nan, 0.03, 0.04]},
         {"A": [0.01, 0.02], "B": [np.nan, np.nan]},
     ],
 )
@@ -245,7 +242,9 @@ def test_covariance_estimators_require_joint_observations(estimator, data):
 def test_covariance_estimators_accept_constant_returns(estimator):
     returns = pd.DataFrame({"A": [0.01, 0.01, 0.01], "B": [0.02, 0.02, 0.02]})
     result = estimator(returns, returns_data=True)
-    covariance = result if isinstance(result, pd.DataFrame) else result.shrunk_covariance()
+    covariance = (
+        result if isinstance(result, pd.DataFrame) else result.shrunk_covariance()
+    )
     np.testing.assert_allclose(covariance, 0, atol=1e-20)
 
 
@@ -260,7 +259,10 @@ def test_covariance_estimators_accept_pairwise_overlap(estimator):
     if estimator is risk_models.exp_cov:
         expected = np.array(
             [
-                [risk_models._pair_exp_cov(returns[a], returns[b]) * 252 for b in returns]
+                [
+                    risk_models._pair_exp_cov(returns[a], returns[b]) * 252
+                    for b in returns
+                ]
                 for a in returns
             ]
         )
