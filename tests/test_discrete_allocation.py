@@ -21,6 +21,19 @@ def test_get_latest_prices_error():
         get_latest_prices(df.values)
 
 
+@pytest.mark.parametrize("price", [0.0, -10.0, np.inf, -np.inf])
+def test_discrete_allocation_rejects_invalid_prices(price):
+    prices = pd.Series({"A": 10.0, "B": price})
+    with pytest.raises(ValueError, match="finite and positive"):
+        DiscreteAllocation({"A": 0.5, "B": 0.5}, prices)
+
+
+def test_discrete_allocation_missing_nullable_price():
+    prices = pd.Series({"A": pd.NA}, dtype="Float64")
+    with pytest.raises(TypeError, match="no NaNs"):
+        DiscreteAllocation({"A": 1.0}, prices)
+
+
 def test_remove_zero_positions():
     raw = {"MA": 14, "FB": 12, "XOM": 0, "PFE": 51, "BABA": 5, "GOOG": 0}
 

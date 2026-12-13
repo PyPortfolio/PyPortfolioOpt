@@ -69,7 +69,7 @@ class DiscreteAllocation:
         weights : dict
             continuous weights generated from the ``efficient_frontier`` module
         latest_prices : pd.Series
-            the most recent price for each asset
+            the most recent price for each asset, which must be finite and positive
         total_portfolio_value : int or float, optional
             the desired total value of the portfolio, defaults to 10000
         short_ratio : float, optional
@@ -81,16 +81,18 @@ class DiscreteAllocation:
         TypeError
             if ``weights`` is not a dict
         TypeError
-            if ``latest_prices`` isn't a series
+            if ``latest_prices`` isn't a series or contains missing values
         ValueError
-            if ``short_ratio < 0``
+            if any price is infinite or non-positive, or if ``short_ratio < 0``
         """
         if not isinstance(weights, dict):
             raise TypeError("weights should be a dictionary of {ticker: weight}")
         if any(np.isnan(val) for val in weights.values()):
             raise ValueError("weights should have no NaNs")
-        if (not isinstance(latest_prices, pd.Series)) or any(np.isnan(latest_prices)):
+        if not isinstance(latest_prices, pd.Series) or latest_prices.isna().any():
             raise TypeError("latest_prices should be a pd.Series with no NaNs")
+        if not np.isfinite(latest_prices).all() or (latest_prices <= 0).any():
+            raise ValueError("latest_prices must be finite and positive")
         if total_portfolio_value <= 0:
             raise ValueError("total_portfolio_value must be greater than zero")
         if short_ratio is not None and short_ratio < 0:
