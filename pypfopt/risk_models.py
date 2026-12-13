@@ -253,6 +253,16 @@ def semicovariance(
     )
 
 
+def _validate_covariance_observations(returns):
+    """Require two jointly observed returns for every pair, including diagonals."""
+    observed = returns.notna().to_numpy(dtype=np.int64)
+    if len(returns) < 2 or (observed.T @ observed < 2).any():
+        raise ValueError(
+            "Covariance estimation requires at least two return observations "
+            "jointly available for every asset pair (including each asset itself)."
+        )
+
+
 def _pair_exp_cov(X, Y, span=180):
     """
     Calculate the exponential covariance between two timeseries of returns.
@@ -300,6 +310,12 @@ def exp_cov(
     log_returns : bool, optional
         whether to compute using log returns. Defaults to False.
 
+    Raises
+    ------
+    ValueError
+        if any asset pair has fewer than two jointly nonmissing returns,
+        including each asset paired with itself.
+
     Returns
     -------
     pd.DataFrame
@@ -313,6 +329,7 @@ def exp_cov(
         returns = prices
     else:
         returns = returns_from_prices(prices, log_returns)
+    _validate_covariance_observations(returns)
     N = len(assets)
 
     # Loop over matrix, filling entries with the pairwise exp cov
@@ -436,6 +453,12 @@ class CovarianceShrinkage:
             number of time periods in a year, defaults to 252 (the number of trading days in a year)
         log_returns : bool, optional
             whether to compute using log returns. Defaults to False.
+
+        Raises
+        ------
+        ValueError
+            if any asset pair has fewer than two jointly nonmissing returns,
+            including each asset paired with itself.
         """
         if not _check_soft_dependencies(["scikit-learn"], severity="none"):
             raise ImportError(
@@ -459,6 +482,7 @@ class CovarianceShrinkage:
         else:
             self.X = returns_from_prices(prices, log_returns).dropna(how="all")
 
+        _validate_covariance_observations(self.X)
         self.S = self.X.cov().values
         self.delta = None  # shrinkage constant
 
