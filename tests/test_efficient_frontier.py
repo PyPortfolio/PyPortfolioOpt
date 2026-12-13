@@ -1246,6 +1246,43 @@ def test_efficient_return_market_neutral_warning():
         )
 
 
+def test_efficient_return_market_neutral_max_return_bound():
+    mu = np.array([0.10, 0.02, -0.03])
+    cov = np.diag([0.04, 0.03, 0.05])
+
+    # Fully invested max return is 0.06, while market-neutral max return is 0.065
+    ef = EfficientFrontier(mu, cov, weight_bounds=(-0.5, 0.5))
+    w = ef.efficient_return(0.065, market_neutral=True)
+    np.testing.assert_allclose(ef.weights, [0.5, 0.0, -0.5], atol=1e-5)
+    np.testing.assert_almost_equal(sum(w.values()), 0.0)
+    np.testing.assert_almost_equal(ef.portfolio_performance()[0], 0.065, decimal=5)
+
+    # Target above market-neutral max return is rejected
+    ef_too_high = EfficientFrontier(mu, cov, weight_bounds=(-0.5, 0.5))
+    with pytest.raises(ValueError, match="maximum possible return"):
+        ef_too_high.efficient_return(0.07, market_neutral=True)
+
+    # Target below funded max (0.09) but above market-neutral max (0.02) is rejected
+    mu_pos = np.array([0.10, 0.08, 0.06])
+    ef_pos = EfficientFrontier(mu_pos, cov, weight_bounds=(-0.5, 0.5))
+    with pytest.raises(ValueError, match="maximum possible return"):
+        ef_pos.efficient_return(0.05, market_neutral=True)
+
+    # Default long-only bounds still emit a single RuntimeWarning when amended
+    ef_default = EfficientFrontier(mu, cov)
+    with pytest.warns(RuntimeWarning) as record:
+        ef_default.efficient_return(0.10, market_neutral=True)
+    assert len(record) == 1
+    assert (
+        str(record[0].message)
+        == "Market neutrality requires shorting - bounds have been amended"
+    )
+    np.testing.assert_almost_equal(ef_default.weights.sum(), 0.0)
+    np.testing.assert_almost_equal(
+        ef_default.portfolio_performance()[0], 0.10, decimal=5
+    )
+
+
 def test_max_sharpe_semicovariance():
     df = get_data()
     ef = setup_efficient_frontier()
