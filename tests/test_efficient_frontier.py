@@ -954,6 +954,49 @@ def test_efficient_risk_error():
         ef.efficient_risk(-0.01)
 
 
+def test_efficient_risk_with_zero_volatility_asset():
+    mu = np.array([0.09, 0.06, 0.03])
+    cov = np.array(
+        [
+            [0.04, 0.006, 0.0],
+            [0.006, 0.0225, 0.0],
+            [0.0, 0.0, 0.0],
+        ]
+    )
+
+    ef = EfficientFrontier(mu, cov, weight_bounds=(0, 1))
+    ef.efficient_risk(0.10)
+    np.testing.assert_almost_equal(ef.weights.sum(), 1.0)
+    assert all(w >= -1e-6 for w in ef.weights)
+    np.testing.assert_almost_equal(ef.portfolio_performance()[1], 0.10, decimal=5)
+
+    # Zero target volatility puts 100% into the cash asset
+    ef_zero = EfficientFrontier(mu, cov, weight_bounds=(0, 1))
+    ef_zero.efficient_risk(0.0)
+    np.testing.assert_allclose(ef_zero.weights, [0.0, 0.0, 1.0], atol=1e-5)
+
+    # Two-asset risky + cash exact allocations
+    mu_pair = np.array([0.10, 0.02])
+    cov_pair = np.array([[0.04, 0.0], [0.0, 0.0]])
+    for target, expected_risky in [(0.05, 0.25), (0.10, 0.50), (0.15, 0.75)]:
+        ef_pair = EfficientFrontier(mu_pair, cov_pair, weight_bounds=(0, 1))
+        ef_pair.efficient_risk(target)
+        np.testing.assert_allclose(
+            ef_pair.weights, [expected_risky, 1.0 - expected_risky], atol=1e-5
+        )
+
+    # Singular covariance where ones IS in range(cov) still enforces min vol bound
+    cov_same = np.array([[0.04, 0.04], [0.04, 0.04]])
+    ef_same = EfficientFrontier(mu_pair, cov_same, weight_bounds=(0, 1))
+    with pytest.raises(ValueError, match="The minimum volatility is 0.200"):
+        ef_same.efficient_risk(0.10)
+
+    # All-zero covariance accepts non-negative target volatility
+    ef_all_zero = EfficientFrontier(mu_pair, np.zeros((2, 2)), weight_bounds=(0, 1))
+    ef_all_zero.efficient_risk(0.0)
+    np.testing.assert_allclose(ef_all_zero.weights, [1.0, 0.0], atol=1e-5)
+
+
 def test_efficient_risk_many_values():
     for target_risk in np.array([0.16, 0.21, 0.30]):
         ef = setup_efficient_frontier()
