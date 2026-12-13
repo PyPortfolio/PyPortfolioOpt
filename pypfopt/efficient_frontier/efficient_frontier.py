@@ -235,6 +235,28 @@ class EfficientFrontier(BaseConvexOptimizer):
         else:
             return res
 
+    @staticmethod
+    def _homogenize_affine_expr(expr, k):
+        """
+        Rewrite an affine expression ``A @ w + c`` under the Charnes-Cooper
+        change of variables ``y = k * w`` as ``A @ y + c * k``.
+        """
+        vars_ = expr.variables()
+        saved_values = [(var, var.value) for var in vars_]
+        try:
+            for var in vars_:
+                var.value = np.zeros(var.shape)
+            const_offset = expr.value
+        finally:
+            for var, val in saved_values:
+                var.value = val
+
+        if const_offset is None or not np.all(np.isfinite(const_offset)):
+            return None
+        if np.all(const_offset == 0):
+            return expr
+        return expr - const_offset + const_offset * k
+
     def max_sharpe(self, risk_free_rate=0.0):
         """
         Maximise the Sharpe Ratio. The result is also referred to as the tangency portfolio,
@@ -288,15 +310,29 @@ class EfficientFrontier(BaseConvexOptimizer):
         # Must rebuild the constraints
         for constr in self._constraints:
             if isinstance(constr, cp.constraints.nonpos.Inequality):
-                # Either the first or second item is the expression
-                if isinstance(
+                homogenized = (
+                    self._homogenize_affine_expr(constr.expr, k)
+                    if constr.expr.is_affine()
+                    else None
+                )
+                if homogenized is not None:
+                    new_constraints.append(homogenized <= 0)
+                elif isinstance(
                     constr.args[0], cp.expressions.constants.constant.Constant
                 ):
                     new_constraints.append(constr.args[1] >= constr.args[0] * k)
                 else:
                     new_constraints.append(constr.args[0] <= constr.args[1] * k)
             elif isinstance(constr, cp.constraints.zero.Equality):
-                new_constraints.append(constr.args[0] == constr.args[1] * k)
+                homogenized = (
+                    self._homogenize_affine_expr(constr.expr, k)
+                    if constr.expr.is_affine()
+                    else None
+                )
+                if homogenized is not None:
+                    new_constraints.append(homogenized == 0)
+                else:
+                    new_constraints.append(constr.args[0] == constr.args[1] * k)
             else:
                 raise TypeError(
                     "Please check that your constraints are in a suitable format"
