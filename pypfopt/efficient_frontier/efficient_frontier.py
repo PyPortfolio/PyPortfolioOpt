@@ -210,7 +210,7 @@ class EfficientFrontier(BaseConvexOptimizer):
         self.add_constraint(lambda w: cp.sum(w) == 1)
         return self._solve_cvxpy_opt_problem()
 
-    def _max_return(self, return_value=True):
+    def _max_return(self, return_value=True, market_neutral=False):
         """
         Helper method to maximise return. This should not be used to optimize a portfolio.
 
@@ -226,7 +226,7 @@ class EfficientFrontier(BaseConvexOptimizer):
             self._w, self.expected_returns
         )
 
-        self.add_constraint(lambda w: cp.sum(w) == 1)
+        self._make_weight_sum_constraint(market_neutral)
 
         res = self._solve_cvxpy_opt_problem()
 
@@ -441,17 +441,28 @@ class EfficientFrontier(BaseConvexOptimizer):
         """
         if not isinstance(target_return, float):
             raise ValueError("target_return should be a float")
-        if not self._max_return_value:
-            a = self.deepcopy()
-            self._max_return_value = a._max_return()
-        if target_return > self._max_return_value:
-            raise ValueError(
-                "target_return must be lower than the maximum possible return"
-            )
 
         update_existing_parameter = self.is_parameter_defined("target_return")
         if update_existing_parameter:
             self._validate_market_neutral(market_neutral)
+
+        if self._max_return_value is None:
+            a = self.deepcopy()
+            with warnings.catch_warnings():
+                warnings.filterwarnings(
+                    "ignore",
+                    message="Market neutrality requires shorting",
+                    category=RuntimeWarning,
+                )
+                self._max_return_value = a._max_return(market_neutral=market_neutral)
+        if target_return > self._max_return_value and not np.isclose(
+            target_return, self._max_return_value, rtol=1e-6, atol=1e-7
+        ):
+            raise ValueError(
+                "target_return must be lower than the maximum possible return"
+            )
+
+        if update_existing_parameter:
             self.update_parameter_value("target_return", target_return)
         else:
             self._objective = objective_functions.portfolio_variance(
