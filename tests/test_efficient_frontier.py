@@ -464,6 +464,37 @@ def test_max_sharpe_explicit_bound():
     assert ef.weights[3] + ef.weights[4] <= 0.10 + 1e-5
 
 
+def test_max_sharpe_affine_constraints_with_embedded_constants():
+    mu = pd.Series([0.10, 0.02], index=["Equity", "Bond"])
+    S = pd.DataFrame(np.diag([0.18**2, 0.05**2]), index=mu.index, columns=mu.index)
+
+    ef_ref = EfficientFrontier(mu, S)
+    ef_ref.add_constraint(lambda w: w[1] >= 0.4)
+    w_ref = ef_ref.max_sharpe(risk_free_rate=0.02)
+    np.testing.assert_almost_equal(w_ref["Bond"], 0.4, decimal=5)
+
+    equivalent_constraints = [
+        lambda w: w[1] - 0.4 >= 0,
+        lambda w: w[1] - 0.4 == 0,
+        lambda w: 0.4 == w[1],
+        lambda w: w[1] + 0.1 >= 0.5,
+        lambda w: 0.6 - w[0] >= 0,
+        lambda w: w[0] - 0.6 <= 0,
+        lambda w: w - np.array([0.0, 0.4]) >= 0,
+        lambda w: 2 * w[1] - 0.8 >= 0,
+    ]
+    for con in equivalent_constraints:
+        ef = EfficientFrontier(mu, S)
+        ef.add_constraint(con)
+        w = ef.max_sharpe(risk_free_rate=0.02)
+        np.testing.assert_almost_equal(ef.weights.sum(), 1.0)
+        np.testing.assert_allclose(
+            [w["Equity"], w["Bond"]],
+            [w_ref["Equity"], w_ref["Bond"]],
+            atol=1e-5,
+        )
+
+
 def test_max_sharpe_short():
     ef = setup_efficient_frontier(weight_bounds=(None, None))
     w = ef.max_sharpe(risk_free_rate=0.02)
