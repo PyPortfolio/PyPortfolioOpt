@@ -219,6 +219,59 @@ def test_covariance_estimators_accept_two_returns(method, returns_data):
     pd.testing.assert_frame_equal(covariance, expected)
 
 
+@pytest.mark.parametrize(
+    "estimator", [risk_models.exp_cov, risk_models.CovarianceShrinkage]
+)
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"A": [0.01, 0.02, 0.04], "B": [np.nan, 0.03, np.nan]},
+        {"A": [0.01, 0.02, np.nan], "B": [np.nan, 0.03, 0.04]},
+        {
+            "A": [0.01, 0.02, np.nan, np.nan],
+            "B": [np.nan, np.nan, 0.03, 0.04],
+        },
+        {"A": [0.01, 0.02], "B": [np.nan, np.nan]},
+    ],
+)
+def test_covariance_estimators_require_joint_observations(estimator, data):
+    with pytest.raises(ValueError, match="every asset pair"):
+        estimator(pd.DataFrame(data), returns_data=True)
+
+
+@pytest.mark.parametrize(
+    "estimator", [risk_models.exp_cov, risk_models.CovarianceShrinkage]
+)
+def test_covariance_estimators_accept_constant_returns(estimator):
+    returns = pd.DataFrame({"A": [0.01, 0.01, 0.01], "B": [0.02, 0.02, 0.02]})
+    result = estimator(returns, returns_data=True)
+    covariance = result if isinstance(result, pd.DataFrame) else result.shrunk_covariance()
+    np.testing.assert_allclose(covariance, 0, atol=1e-20)
+
+
+@pytest.mark.parametrize(
+    "estimator", [risk_models.exp_cov, risk_models.CovarianceShrinkage]
+)
+def test_covariance_estimators_accept_pairwise_overlap(estimator):
+    returns = pd.DataFrame(
+        {"A": [0.01, 0.02, 0.04, np.nan], "B": [np.nan, 0.03, 0.01, 0.05]}
+    )
+    result = estimator(returns, returns_data=True)
+    if estimator is risk_models.exp_cov:
+        expected = np.array(
+            [
+                [risk_models._pair_exp_cov(returns[a], returns[b]) * 252 for b in returns]
+                for a in returns
+            ]
+        )
+        expected = risk_models.fix_nonpositive_semidefinite(
+            pd.DataFrame(expected, index=returns.columns, columns=returns.columns)
+        )
+        pd.testing.assert_frame_equal(result, expected)
+    else:
+        np.testing.assert_allclose(result.S, returns.cov().values)
+
+
 def test_cov_to_corr():
     df = get_data()
     rets = risk_models.returns_from_prices(df).dropna()
