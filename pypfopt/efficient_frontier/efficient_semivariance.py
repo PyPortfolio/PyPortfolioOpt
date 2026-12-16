@@ -113,6 +113,13 @@ class EfficientSemivariance(EfficientFrontier):
     def max_sharpe(self, risk_free_rate=0.0):
         raise NotImplementedError("Method not available in EfficientSemivariance")
 
+    def _add_return_decomposition(self, p, n):
+        # An asset-level benchmark would cancel when the weights sum to zero.
+        scale = np.sqrt(self._T)
+        self.add_constraint(
+            lambda w: (self.returns.values @ w - self.benchmark) / scale == p - n
+        )
+
     def min_semivariance(self, market_neutral=False):
         """
         Minimise portfolio semivariance (see docs for further explanation).
@@ -135,8 +142,7 @@ class EfficientSemivariance(EfficientFrontier):
         for obj in self._additional_objectives:
             self._objective += obj
 
-        B = (self.returns.values - self.benchmark) / np.sqrt(self._T)
-        self.add_constraint(lambda w: B @ w - p + n == 0)
+        self._add_return_decomposition(p, n)
         self._make_weight_sum_constraint(market_neutral)
         return self._solve_cvxpy_opt_problem()
 
@@ -178,8 +184,7 @@ class EfficientSemivariance(EfficientFrontier):
             for obj in self._additional_objectives:
                 self._objective += obj
 
-            B = (self.returns.values - self.benchmark) / np.sqrt(self._T)
-            self.add_constraint(lambda w: B @ w - p + n == 0)
+            self._add_return_decomposition(p, n)
             self._make_weight_sum_constraint(market_neutral)
         return self._solve_cvxpy_opt_problem()
 
@@ -222,8 +227,7 @@ class EfficientSemivariance(EfficientFrontier):
             self.add_constraint(
                 lambda _: self.frequency * cp.sum(cp.square(n)) <= target_semivariance
             )
-            B = (self.returns.values - self.benchmark) / np.sqrt(self._T)
-            self.add_constraint(lambda w: B @ w - p + n == 0)
+            self._add_return_decomposition(p, n)
             self._make_weight_sum_constraint(market_neutral)
         return self._solve_cvxpy_opt_problem()
 
@@ -273,8 +277,7 @@ class EfficientSemivariance(EfficientFrontier):
             self.add_constraint(
                 lambda w: cp.sum(w @ self.expected_returns) >= target_return_par
             )
-            B = (self.returns.values - self.benchmark) / np.sqrt(self._T)
-            self.add_constraint(lambda w: B @ w - p + n == 0)
+            self._add_return_decomposition(p, n)
             self._make_weight_sum_constraint(market_neutral)
         return self._solve_cvxpy_opt_problem()
 
