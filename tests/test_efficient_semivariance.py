@@ -452,6 +452,39 @@ def test_efficient_risk_market_neutral():
     )
 
 
+def test_efficient_risk_market_neutral_with_benchmark():
+    es = setup_efficient_semivariance(benchmark=0.001, weight_bounds=(-1, 1))
+    target = 0.21
+    es.efficient_risk(target, market_neutral=True)
+
+    np.testing.assert_allclose(es.weights.sum(), 0, atol=1e-7)
+    np.testing.assert_allclose(es.portfolio_performance()[1], target, atol=1e-4)
+
+
+@pytest.mark.parametrize(
+    "method, kwargs",
+    [
+        ("min_semivariance", {}),
+        ("efficient_return", {"target_return": 0.01}),
+        ("max_quadratic_utility", {"risk_aversion": 10}),
+    ],
+)
+def test_market_neutral_benchmark_with_cash(method, kwargs):
+    # With zero-return cash, changing only the cash weight leaves the portfolio
+    # returns and their downside relative to the benchmark unchanged.
+    mu = np.array([0.05, 0.0])
+    returns = np.array([[0.3, 0.0], [-0.1, 0.0]])
+    es = EfficientSemivariance(mu, returns, frequency=1, benchmark=0.2)
+    neutral = EfficientSemivariance(
+        mu, returns, frequency=1, benchmark=0.2, weight_bounds=(-1, 1)
+    )
+
+    getattr(es, method)(**kwargs)
+    getattr(neutral, method)(market_neutral=True, **kwargs)
+
+    np.testing.assert_allclose(neutral.weights[0], es.weights[0], atol=1e-4)
+
+
 def test_efficient_risk_L2_reg():
     es = setup_efficient_semivariance()
     es.add_objective(objective_functions.L2_reg, gamma=1)
