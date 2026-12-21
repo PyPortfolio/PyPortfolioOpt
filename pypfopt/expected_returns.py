@@ -38,6 +38,24 @@ def _check_returns(returns):
         )
 
 
+def _check_prices_positive(prices):
+    """
+    Raise a ValueError naming the first asset/date where a price is non-positive,
+    since percentage (and log) returns are undefined once a price crosses or
+    touches zero (e.g. WTI crude going negative in April 2020). Leading NaNs
+    (an asset that starts trading later) are ignored.
+    """
+    non_positive = prices <= 0
+    if non_positive.to_numpy().any():
+        for asset in prices.columns[non_positive.any()]:
+            first_date = prices.index[non_positive[asset]][0]
+            raise ValueError(
+                f"Non-positive price for asset '{asset}' on {first_date}: "
+                f"{prices.loc[first_date, asset]}. Percentage/log returns are "
+                "undefined for non-positive prices; use absolute returns instead."
+            )
+
+
 def returns_from_prices(prices, log_returns=False):
     """
     Calculate the returns given prices.
@@ -55,6 +73,7 @@ def returns_from_prices(prices, log_returns=False):
     pd.DataFrame
         (daily) returns
     """
+    _check_prices_positive(prices)
     if log_returns:
         returns = np.log(1 + prices.pct_change(fill_method=None)).dropna(how="all")
     else:

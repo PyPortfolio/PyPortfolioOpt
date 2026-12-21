@@ -51,9 +51,23 @@ def test_returns_from_prices():
 
 
 def test_returns_warning():
+    # A zero price used to silently turn into a NaN/inf return with only a
+    # UserWarning; it now raises, since percentage returns are undefined
+    # for a non-positive price (see test_returns_from_prices_non_positive).
     df = get_data()
     df.iloc[3, :] = 0  # make some prices zero
-    with pytest.warns(UserWarning):
+    with pytest.raises(ValueError):
+        expected_returns.mean_historical_return(df)
+
+
+def test_returns_from_prices_non_positive():
+    idx = pd.date_range("2020-03-02", periods=60, freq="B")
+    # WTI crude went negative intraday on 2026-04-20; percentage returns
+    # are undefined once a price crosses (or touches) zero.
+    df = pd.DataFrame({"C": np.linspace(20, -37.63, 60)}, index=idx)
+    with pytest.raises(ValueError):
+        expected_returns.returns_from_prices(df)
+    with pytest.raises(ValueError):
         expected_returns.mean_historical_return(df)
 
 
@@ -69,6 +83,28 @@ def test_log_returns_from_prices():
 def test_mean_historical_returns_dummy():
     data = pd.DataFrame(
         [
+            [4.0, 2.0, 0.6],
+            [4.2, 2.1, 0.59],
+            [3.9, 2.0, 0.58],
+            [4.3, 2.1, 0.62],
+            [4.1, 2.2, 0.63],
+        ]
+    )
+    mean = expected_returns.mean_historical_return(data, frequency=1)
+    test_answer = pd.Series([0.0061922, 0.0241137, 0.0122722])
+    pd.testing.assert_series_equal(mean, test_answer, rtol=1e-3)
+
+    mean = expected_returns.mean_historical_return(data, compounding=False, frequency=1)
+    test_answer = pd.Series([0.0086560, 0.0250000, 0.0128697])
+    pd.testing.assert_series_equal(mean, test_answer, rtol=1e-3)
+
+
+def test_mean_historical_returns_dummy_non_positive_price():
+    # A column that is negative throughout still breaks pct_change's sign
+    # (e.g. -12 -> -13.2 reports as +10%, not a ~10% loss), so this must
+    # raise rather than silently return a wrong, confidently-signed number.
+    data = pd.DataFrame(
+        [
             [4.0, 2.0, 0.6, -12],
             [4.2, 2.1, 0.59, -13.2],
             [3.9, 2.0, 0.58, -11.3],
@@ -76,13 +112,8 @@ def test_mean_historical_returns_dummy():
             [4.1, 2.2, 0.63, -10.1],
         ]
     )
-    mean = expected_returns.mean_historical_return(data, frequency=1)
-    test_answer = pd.Series([0.0061922, 0.0241137, 0.0122722, -0.0421775])
-    pd.testing.assert_series_equal(mean, test_answer, rtol=1e-3)
-
-    mean = expected_returns.mean_historical_return(data, compounding=False, frequency=1)
-    test_answer = pd.Series([0.0086560, 0.0250000, 0.0128697, -0.03632333])
-    pd.testing.assert_series_equal(mean, test_answer, rtol=1e-3)
+    with pytest.raises(ValueError):
+        expected_returns.mean_historical_return(data, frequency=1)
 
 
 def test_mean_historical_returns():
