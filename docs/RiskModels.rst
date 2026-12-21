@@ -71,6 +71,13 @@ covariance.
             This should *not* be your default choice! Please use a shrinkage estimator
             instead.
 
+    .. autofunction:: sample_stdev
+
+        The annualised sample standard deviation (volatility) of each asset. This is the
+        square root of the diagonal of the sample covariance matrix, exposed directly
+        because per-asset volatilities are often wanted on their own – for example to
+        report alongside expected returns, or to pass into :py:func:`corr_to_cov`.
+
     .. autofunction:: semicovariance
 
         The semivariance is the variance of all returns which are below some benchmark *B*
