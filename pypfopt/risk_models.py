@@ -9,6 +9,7 @@ The format of the data input is the same as that in :ref:`expected-returns`.
 - fix non-positive semidefinite matrices
 - general risk matrix function, allowing you to run any risk model from one function.
 - sample covariance
+- sample standard deviations (volatilities)
 - semicovariance
 - exponentially weighted covariance
 - minimum covariance determinant
@@ -201,6 +202,43 @@ def sample_cov(prices, returns_data=False, frequency=252, log_returns=False, **k
     return fix_nonpositive_semidefinite(
         returns.cov() * frequency, kwargs.get("fix_method", "spectral")
     )
+
+
+def sample_stdev(prices, returns_data=False, frequency=252, log_returns=False):
+    """
+    Calculate the annualised sample standard deviation (i.e volatility) of each asset.
+
+    This is equivalent to the square root of the diagonal of :py:func:`sample_cov`,
+    but is provided directly because per-asset volatilities are often wanted on their
+    own, for example to report alongside expected returns or to pass into
+    :py:func:`corr_to_cov`.
+
+    Parameters
+    ----------
+    prices : pd.DataFrame
+        adjusted closing prices of the asset, each row is a date
+        and each column is a ticker/id.
+    returns_data : bool, optional
+        if true, the first argument is returns instead of prices. Defaults to False.
+    frequency : int, optional
+        number of time periods in a year, defaults to 252 (the number
+        of trading days in a year)
+    log_returns : bool, optional
+        whether to compute using log returns. Defaults to False.
+
+    Returns
+    -------
+    pd.Series
+        annualised sample standard deviation of each asset
+    """
+    if not isinstance(prices, pd.DataFrame):
+        warnings.warn("data is not in a dataframe", RuntimeWarning)
+        prices = pd.DataFrame(prices)
+    if returns_data:
+        returns = prices
+    else:
+        returns = returns_from_prices(prices, log_returns)
+    return returns.std(ddof=1) * np.sqrt(frequency)
 
 
 def semicovariance(
