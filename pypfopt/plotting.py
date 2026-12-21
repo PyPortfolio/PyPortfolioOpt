@@ -66,7 +66,9 @@ def _plot_io(**kwargs):
         plt.show()
 
 
-def plot_covariance(cov_matrix, plot_correlation=False, show_tickers=True, **kwargs):
+def plot_covariance(
+    cov_matrix, plot_correlation=False, show_tickers=True, show_values=False, **kwargs
+):
     """
     Generate a basic plot of the covariance (or correlation) matrix, given a
     covariance matrix.
@@ -80,6 +82,9 @@ def plot_covariance(cov_matrix, plot_correlation=False, show_tickers=True, **kwa
     show_tickers : bool, optional
         whether to use tickers as labels (not recommended for large portfolios),
         defaults to True
+    show_values : bool, optional
+        whether to annotate each cell with its numeric value (not recommended
+        for large portfolios), defaults to False
 
     Returns
     -------
@@ -103,6 +108,25 @@ def plot_covariance(cov_matrix, plot_correlation=False, show_tickers=True, **kwa
         ax.set_yticks(np.arange(0, matrix.shape[0], 1))
         ax.set_yticklabels(matrix.index)
         plt.xticks(rotation=90)
+
+    if show_values:
+        values = np.asarray(matrix)
+        vmin, vmax = cax.get_clim()
+        midpoint = (vmin + vmax) / 2
+        for i in range(values.shape[0]):
+            for j in range(values.shape[1]):
+                value = values[i, j]
+                # white on the dark end of the colormap, black on the light end
+                color = "w" if value < midpoint else "k"
+                ax.text(
+                    j,
+                    i,
+                    f"{value:.2f}",
+                    ha="center",
+                    va="center",
+                    color=color,
+                    fontsize="small",
+                )
 
     _plot_io(**kwargs)
 
