@@ -364,3 +364,44 @@ def test_risk_matrix_not_implemented():
     df = get_data()
     with pytest.raises(NotImplementedError):
         risk_models.risk_matrix(df, method="fancy_new!")
+
+
+def _two_asset_one_observation_prices():
+    return pd.DataFrame(
+        {"A": [100.0, 101.0], "B": [50.0, 49.0]},
+        index=pd.date_range("2020-03-02", periods=2, freq="B"),
+    )
+
+
+def test_sample_cov_raises_on_single_observation():
+    prices = _two_asset_one_observation_prices()
+    with pytest.raises(ValueError):
+        risk_models.sample_cov(prices)
+
+
+def test_semicovariance_raises_on_single_observation():
+    prices = _two_asset_one_observation_prices()
+    with pytest.raises(ValueError):
+        risk_models.semicovariance(prices)
+
+
+def test_exp_cov_raises_on_single_observation():
+    prices = _two_asset_one_observation_prices()
+    with pytest.raises(ValueError):
+        risk_models.exp_cov(prices)
+
+
+def test_covariance_shrinkage_raises_on_single_observation():
+    prices = _two_asset_one_observation_prices()
+    with pytest.raises(ValueError):
+        risk_models.CovarianceShrinkage(prices)
+
+
+def test_sample_cov_warns_when_observations_below_asset_count():
+    # 3 assets, only 2 return observations (3 prices)
+    prices = pd.DataFrame(
+        {"A": [100.0, 101.0, 99.0], "B": [50.0, 49.0, 51.0], "C": [20.0, 20.5, 19.5]},
+        index=pd.date_range("2020-03-02", periods=3, freq="B"),
+    )
+    with pytest.warns(UserWarning):
+        risk_models.sample_cov(prices)

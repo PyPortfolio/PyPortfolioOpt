@@ -30,6 +30,32 @@ from skbase.utils.dependencies import _check_soft_dependencies
 from .expected_returns import returns_from_prices
 
 
+def _check_returns(returns):
+    """
+    Raise a ValueError if there are fewer than 2 return observations, since a
+    covariance estimate is undefined in that case (and silently degenerates to
+    all-zero or all-NaN matrices instead of raising).
+
+    Parameters
+    ----------
+    returns : pd.DataFrame
+        (daily) percentage returns of the assets
+    """
+    n_obs = len(returns.dropna(how="all"))
+    if n_obs < 2:
+        raise ValueError(
+            "Covariance estimation requires at least 2 return observations, "
+            f"but got {n_obs}. Pass a longer price/returns history."
+        )
+    if n_obs < returns.shape[1]:
+        warnings.warn(
+            f"Only {n_obs} return observations for {returns.shape[1]} assets. "
+            "The covariance estimate is likely to be unreliable; consider "
+            "using a longer history or a shrinkage estimator.",
+            UserWarning,
+        )
+
+
 def _is_positive_semidefinite(matrix):
     """
     Helper function to check if a given matrix is positive semidefinite.
@@ -198,6 +224,7 @@ def sample_cov(prices, returns_data=False, frequency=252, log_returns=False, **k
         returns = prices
     else:
         returns = returns_from_prices(prices, log_returns)
+    _check_returns(returns)
     return fix_nonpositive_semidefinite(
         returns.cov() * frequency, kwargs.get("fix_method", "spectral")
     )
@@ -246,6 +273,7 @@ def semicovariance(
         returns = prices
     else:
         returns = returns_from_prices(prices, log_returns)
+    _check_returns(returns)
     drops = np.fmin(returns - benchmark, 0)
     T = drops.shape[0]
     return fix_nonpositive_semidefinite(
@@ -313,6 +341,7 @@ def exp_cov(
         returns = prices
     else:
         returns = returns_from_prices(prices, log_returns)
+    _check_returns(returns)
     N = len(assets)
 
     # Loop over matrix, filling entries with the pairwise exp cov
@@ -458,6 +487,7 @@ class CovarianceShrinkage:
             self.X = prices.dropna(how="all")
         else:
             self.X = returns_from_prices(prices, log_returns).dropna(how="all")
+        _check_returns(self.X)
 
         self.S = self.X.cov().values
         self.delta = None  # shrinkage constant
