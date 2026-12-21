@@ -42,6 +42,21 @@ def test_correlation_plot():
     assert len(ax.findobj()) > 130
     plt.clf()
 
+    ax = plotting.plot_covariance(S, show_values=True, showfig=False)
+    annotations = [t for t in ax.texts if t.get_text()]
+    assert len(annotations) == S.shape[0] * S.shape[1]
+    plt.clf()
+    ax = plotting.plot_covariance(
+        S, plot_correlation=True, show_values=True, showfig=False
+    )
+    annotations = {t.get_text() for t in ax.texts}
+    # the diagonal of a correlation matrix is all ones
+    assert "1.00" in annotations
+    plt.clf()
+    ax = plotting.plot_covariance(S, showfig=False)
+    assert len(ax.texts) == 0
+    plt.clf()
+
     temp_folder = tempfile.TemporaryDirectory()
     temp_folder_path = temp_folder.name
     plot_filename = os.path.join(temp_folder_path, "plot.png")
