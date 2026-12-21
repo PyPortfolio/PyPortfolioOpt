@@ -119,6 +119,68 @@ def test_sample_cov_frequency():
     pd.testing.assert_frame_equal(S / 126, S2)
 
 
+def test_sample_stdev():
+    df = get_data()
+    stdevs = risk_models.sample_stdev(df)
+    assert isinstance(stdevs, pd.Series)
+    assert stdevs.index.equals(df.columns)
+    assert stdevs.notnull().all()
+    assert (stdevs > 0).all()
+
+    # must agree with the diagonal of the sample covariance matrix
+    S = risk_models.sample_cov(df)
+    np.testing.assert_array_almost_equal(stdevs.values, np.sqrt(np.diag(S)), decimal=10)
+
+
+def test_sample_stdev_returns_data():
+    df = get_data()
+    returns = df.pct_change().dropna(how="all")
+    np.testing.assert_array_almost_equal(
+        risk_models.sample_stdev(df).values,
+        risk_models.sample_stdev(returns, returns_data=True).values,
+        decimal=10,
+    )
+
+
+def test_sample_stdev_frequency():
+    df = get_data()
+    stdevs = risk_models.sample_stdev(df)
+    stdevs2 = risk_models.sample_stdev(df, frequency=2)
+    np.testing.assert_array_almost_equal(
+        stdevs.values / np.sqrt(126), stdevs2.values, decimal=10
+    )
+
+
+def test_sample_stdev_log_returns():
+    df = get_data()
+    S = risk_models.sample_cov(df, log_returns=True)
+    stdevs = risk_models.sample_stdev(df, log_returns=True)
+    np.testing.assert_array_almost_equal(stdevs.values, np.sqrt(np.diag(S)), decimal=10)
+
+
+def test_sample_stdev_type_warning():
+    df = get_data()
+    stdevs_from_df = risk_models.sample_stdev(df)
+
+    returns_as_array = np.array(df)
+    with pytest.warns(RuntimeWarning) as w:
+        stdevs_from_array = risk_models.sample_stdev(returns_as_array)
+        assert len(w) == 1
+        assert str(w[0].message) == "data is not in a dataframe"
+
+    np.testing.assert_array_almost_equal(
+        stdevs_from_df.values, stdevs_from_array.values, decimal=10
+    )
+
+
+def test_sample_stdev_round_trip_corr_to_cov():
+    df = get_data()
+    S = risk_models.sample_cov(df)
+    corr = risk_models.cov_to_corr(S)
+    stdevs = risk_models.sample_stdev(df)
+    pd.testing.assert_frame_equal(risk_models.corr_to_cov(corr, stdevs), S)
+
+
 def test_semicovariance():
     df = get_data()
     S = risk_models.semicovariance(df)
