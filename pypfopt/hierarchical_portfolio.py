@@ -249,8 +249,7 @@ def _erc_weights_ccd(cov: np.ndarray, tol: float = 1e-12, max_iter: int = 500) -
 
         Σᵢᵢ·wᵢ² + (Σw − Σᵢᵢ·wᵢ)·wᵢ − 1/n = 0
 
-    taking its positive root.  Weights are NOT normalised between coordinate
-    updates; normalisation happens once per full pass, then at the end.
+    taking its positive root.  Weights are normalised only after convergence.
     This unconstrained formulation converges reliably for any PD covariance
     matrix, including those with negative off-diagonal entries.
 
@@ -317,7 +316,7 @@ class ERCOpt(BaseOptimizer):
 
     .. code-block:: text
 
-        w ∝ Σ⁻¹ 1   (inverse-variance) when Σ is diagonal.
+        w_i ∝ 1 / σ_i   (inverse volatility) when Σ is diagonal.
 
     Unlike mean-variance optimization, ERC requires only a covariance estimate
     and has been shown to be more robust out-of-sample than max-Sharpe or
