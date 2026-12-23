@@ -10,6 +10,12 @@ Currently implemented:
 
 - ``HRPOpt`` implements the Hierarchical Risk Parity (HRP) portfolio. Code reproduced with
   permission from Marcos Lopez de Prado (2016).
+- ``HERCOpt`` implements the Hierarchical Equal Risk Contribution (HERC) portfolio
+  (Raffinot 2018), which cuts the tree into clusters and splits the weight along the
+  dendrogram so that the two sides of every split contribute equal risk.
+- ``NCOpt`` implements the Nested Cluster Optimization (NCO) portfolio
+  (Lopez de Prado 2019), which optimizes within clusters and then across clusters
+  in a two-level nested procedure.
 """
 
 import collections
@@ -18,6 +24,7 @@ import numpy as np
 import pandas as pd
 import scipy.cluster.hierarchy as sch
 import scipy.spatial.distance as ssd
+from scipy.optimize import minimize
 
 from pypfopt.base import BaseOptimizer, portfolio_performance
 from pypfopt.risk_models import cov_to_corr
@@ -227,6 +234,580 @@ class HRPOpt(BaseOptimizer):
         -------
         (float, float, float)
             expected return, volatility, Sharpe ratio.
+        """
+        if self.returns is None:
+            cov = self.cov_matrix
+            mu = None
+        else:
+            cov = self.returns.cov() * frequency
+            mu = self.returns.mean() * frequency
+
+        return portfolio_performance(self.weights, mu, cov, verbose, risk_free_rate)
+
+
+def _erc_weights_ccd(cov: np.ndarray, tol: float = 1e-12, max_iter: int = 500) -> np.ndarray:
+    """
+    Equal Risk Contribution weights via Spinu (2013) cyclical coordinate descent.
+
+    Finds w ≥ 0, sum(w)=1 such that every asset contributes the same fraction
+    to total portfolio variance:  w_i*(Σw)_i = w_j*(Σw)_j  for all i, j.
+
+    At each CCD step the exact one-dimensional sub-problem is solved:
+
+        Σᵢᵢ·wᵢ² + (Σw − Σᵢᵢ·wᵢ)·wᵢ − 1/n = 0
+
+    taking its positive root.  Weights are normalised only after convergence.
+    This unconstrained formulation converges reliably for any PD covariance
+    matrix, including those with negative off-diagonal entries.
+
+    Parameters
+    ----------
+    cov : np.ndarray
+        (n, n) covariance matrix (must be positive definite).
+    tol : float
+        Convergence threshold on max absolute change in weights.
+    max_iter : int
+        Maximum number of full passes over all coordinates.
+
+    Returns
+    -------
+    np.ndarray
+        (n,) ERC weight vector summing to 1.
+
+    References
+    ----------
+    Spinu, F. (2013). An Algorithm for Computing Risk Parity Weights.
+    SSRN working paper.
+    """
+    n = cov.shape[0]
+    if n == 1:
+        return np.array([1.0])
+
+    # The ERC solution is invariant to multiplying the covariance matrix by
+    # a positive scalar. Normalize its scale so the absolute convergence test
+    # behaves consistently whether returns are expressed as decimals or
+    # percentage points.
+    cov = cov / np.max(np.diag(cov))
+
+    b = 1.0 / n  # equal risk budget
+    w = np.ones(n) / n
+    for _ in range(max_iter):
+        w_prev = w.copy()
+        for i in range(n):
+            a_ii = float(cov[i, i])
+            cross = float(cov[i] @ w) - a_ii * w[i]
+            disc = cross * cross + 4.0 * a_ii * b
+            w[i] = (-cross + np.sqrt(max(disc, 0.0))) / (2.0 * a_ii)
+        if np.max(np.abs(w - w_prev)) < tol:
+            break
+    else:
+        raise RuntimeError(f"ERC solver did not converge after {max_iter} iterations")
+
+    w /= w.sum()
+    return w
+
+
+def _min_var_weights(cov: np.ndarray) -> np.ndarray:
+    """
+    Long-only minimum variance weights.
+
+    Uses the analytic unconstrained solution (Σ⁻¹ 1 / 1ᵀ Σ⁻¹ 1) when all
+    resulting weights are non-negative; otherwise falls back to SLSQP.
+
+    Parameters
+    ----------
+    cov : np.ndarray
+        (n, n) covariance matrix.
+
+    Returns
+    -------
+    np.ndarray
+        (n,) weight vector summing to 1, all ≥ 0.
+    """
+    n = cov.shape[0]
+    if n == 1:
+        return np.array([1.0])
+
+    try:
+        inv_cov = np.linalg.inv(cov)
+        ones = np.ones(n)
+        w = inv_cov @ ones / (ones @ inv_cov @ ones)
+        if (w >= -1e-8).all():
+            w = np.maximum(w, 0.0)
+            return w / w.sum()
+    except np.linalg.LinAlgError:
+        pass
+
+    # Long-only constrained via SLSQP, whose tolerance is absolute
+    cov = cov / np.trace(cov)
+    res = minimize(
+        lambda w_: float(w_ @ cov @ w_),
+        np.ones(n) / n,
+        method="SLSQP",
+        bounds=[(0.0, 1.0)] * n,
+        constraints=[{"type": "eq", "fun": lambda w_: w_.sum() - 1.0}],
+        options={"ftol": 1e-12, "maxiter": 1000},
+    )
+    w = np.maximum(res.x, 0.0)
+    return w / w.sum()
+
+
+class HERCOpt(BaseOptimizer):
+    """
+    A HERCOpt object constructs a Hierarchical Equal Risk Contribution (HERC)
+    portfolio (Raffinot, 2018).
+
+    Hierarchical Risk Parity (HRP) uses the tree only to order the assets, which it
+    then halves repeatedly. HERC follows the tree itself, down to a number of clusters:
+
+    1. Compute the correlation-based distance matrix.
+    2. Perform hierarchical clustering and cut the tree into clusters.
+    3. The risk of a cluster is the variance of its inverse-variance portfolio.
+    4. From the root down to the clusters, split the weight between the two branches
+       in inverse proportion to the summed risk of the clusters in each branch.
+    5. Within each cluster, use inverse-variance weights.
+
+    Instance variables:
+
+    - Inputs
+
+        - ``n_assets`` - int
+        - ``tickers`` - str list
+        - ``returns`` - pd.DataFrame or None
+        - ``cov_matrix`` - pd.DataFrame or None
+
+    - Output:
+
+        - ``weights`` - OrderedDict
+        - ``clusters`` - linkage matrix
+
+    Examples
+    --------
+    .. code-block:: python
+
+        from pypfopt import HERCOpt
+        herc = HERCOpt(returns=returns_df)
+        weights = herc.optimize()
+        herc.portfolio_performance(verbose=True)
+
+    References
+    ----------
+    Raffinot, T. (2018). The Hierarchical Equal Risk Contribution Portfolio.
+    SSRN working paper 3237540.
+    """
+
+    def __init__(self, returns=None, cov_matrix=None):
+        """
+        Parameters
+        ----------
+        returns : pd.DataFrame, optional
+            Asset historical returns (T × n).  Either ``returns`` or
+            ``cov_matrix`` must be supplied.
+        cov_matrix : pd.DataFrame, optional
+            Covariance matrix of asset returns (n × n).
+
+        Raises
+        ------
+        ValueError
+            If neither ``returns`` nor ``cov_matrix`` is provided.
+        TypeError
+            If ``returns`` is not a DataFrame.
+        """
+        if returns is None and cov_matrix is None:
+            raise ValueError("Either returns or cov_matrix must be provided")
+        if returns is not None and not isinstance(returns, pd.DataFrame):
+            raise TypeError("returns are not a dataframe")
+
+        self.returns = returns
+        self.cov_matrix = cov_matrix
+        self.clusters = None
+
+        tickers = list(cov_matrix.columns) if returns is None else list(returns.columns)
+        super().__init__(len(tickers), tickers)
+
+    @staticmethod
+    def _raw_herc_allocation(cov, link, n_clusters):
+        """
+        Split the weight down the tree to the clusters, then within each cluster.
+
+        Parameters
+        ----------
+        cov : pd.DataFrame
+            Covariance matrix, in the asset order used for the clustering.
+        link : np.ndarray
+            Linkage matrix.
+        n_clusters : int
+            Number of clusters, at least 1.
+
+        Returns
+        -------
+        pd.Series
+            Portfolio weights indexed by ticker.
+        """
+        n = len(cov)
+        nodes = sch.to_tree(link, rd=True)[1]
+        # The last merges are the splits above the cut. Node ids increase towards the root.
+        first_split = 2 * n - n_clusters
+
+        risk = {}
+        clusters = []
+        for node in nodes[first_split:]:
+            for child in (node.left, node.right):
+                if child.id < first_split:
+                    clusters.append(child)
+        if n_clusters == 1:
+            clusters.append(nodes[-1])
+        for node in clusters:
+            risk[node.id] = HRPOpt._get_cluster_var(cov, cov.index[node.pre_order()])
+        for node in nodes[first_split:]:
+            risk[node.id] = risk[node.left.id] + risk[node.right.id]
+
+        budget = {nodes[-1].id: 1.0}
+        for node in reversed(nodes[first_split:]):
+            left_risk, right_risk = risk[node.left.id], risk[node.right.id]
+            alpha = 1 - left_risk / (left_risk + right_risk)
+            budget[node.left.id] = budget[node.id] * alpha
+            budget[node.right.id] = budget[node.id] * (1 - alpha)
+
+        w = pd.Series(0.0, index=cov.index)
+        for node in clusters:
+            items = cov.index[node.pre_order()]
+            inverse_variance = 1 / np.diag(cov.loc[items, items])
+            w[items] = budget[node.id] * inverse_variance / inverse_variance.sum()
+        return w
+
+    def optimize(
+        self, linkage_method: str = "ward", n_clusters: int = None
+    ) -> collections.OrderedDict:
+        """
+        Construct the HERC portfolio.
+
+        Parameters
+        ----------
+        linkage_method : str, optional (default ``"ward"``)
+            Scipy linkage method; any value accepted by
+            ``scipy.cluster.hierarchy.linkage``.  Ward's method is recommended
+            for HERC as it minimises within-cluster variance at each merge.
+        n_clusters : int, optional
+            Number of clusters.  Defaults to ``floor(sqrt(n_assets))``; the paper
+            chooses it with the gap statistic instead.
+
+        Returns
+        -------
+        OrderedDict
+            Portfolio weights (asset → weight).
+
+        Raises
+        ------
+        ValueError
+            If ``linkage_method`` is not recognised by scipy, or if ``n_clusters`` is
+            not between 1 and the number of assets.
+        """
+        if n_clusters is None:
+            n_clusters = NCOpt._get_n_clusters(self.n_assets)
+        if not 1 <= n_clusters <= self.n_assets:
+            raise ValueError("n_clusters must be between 1 and n_assets")
+
+        if self.returns is None:
+            cov = self.cov_matrix
+            corr = cov_to_corr(self.cov_matrix).round(6)
+        else:
+            corr, cov = self.returns.corr(), self.returns.cov()
+
+        matrix = np.sqrt(np.clip((1.0 - corr) / 2.0, a_min=0.0, a_max=1.0))
+        dist = ssd.squareform(matrix, checks=False)
+
+        self.clusters = sch.linkage(dist, linkage_method)
+        herc = HERCOpt._raw_herc_allocation(cov, self.clusters, n_clusters)
+        weights = collections.OrderedDict(herc.sort_index())
+        self.set_weights(weights)
+        return weights
+
+    def portfolio_performance(
+        self, verbose: bool = False, risk_free_rate: float = 0.0, frequency: int = 252
+    ):
+        """
+        Calculate (and optionally print) the performance of the HERC portfolio.
+
+        Parameters
+        ----------
+        verbose : bool, optional (default False)
+            Print the performance summary.
+        risk_free_rate : float, optional (default 0.0)
+            Risk-free rate for Sharpe ratio calculation.
+        frequency : int, optional (default 252)
+            Number of trading periods per year.
+
+        Returns
+        -------
+        (float, float, float)
+            Expected return, annual volatility, Sharpe ratio.
+            Expected return and Sharpe ratio are ``None`` when only a
+            covariance matrix was supplied.
+        """
+        if self.returns is None:
+            cov = self.cov_matrix
+            mu = None
+        else:
+            cov = self.returns.cov() * frequency
+            mu = self.returns.mean() * frequency
+
+        return portfolio_performance(self.weights, mu, cov, verbose, risk_free_rate)
+
+
+class NCOpt(BaseOptimizer):
+    """
+    A NCOpt object constructs a Nested Cluster Optimization (NCO) portfolio
+    (Lopez de Prado, 2019).
+
+    NCO partitions the asset universe into clusters, solves a portfolio
+    optimisation problem *within* each cluster, and then solves a second
+    optimisation *across* the resulting cluster-portfolios.  This two-level
+    structure allows a large and correlated asset universe to be decomposed
+    into smaller, nearly independent subproblems.
+
+    **Algorithm**
+
+    1. Compute the correlation-based distance matrix and perform hierarchical
+       clustering; cut the dendrogram to obtain ``n_clusters`` clusters.
+    2. **Intra-cluster step**: for each cluster, compute an optimal portfolio
+       over the cluster's assets (min-variance, ERC, or equal-weight).
+    3. **Meta step**: treat each cluster as a single synthetic asset; compute
+       the covariance of the cluster-portfolio returns and optimise over the
+       resulting ``n_clusters`` assets.
+    4. Combine: final weight for asset i in cluster c is
+       ``w_intra[c][i] * w_meta[c]``.
+
+    Instance variables:
+
+    - Inputs
+
+        - ``n_assets`` - int
+        - ``tickers`` - str list
+        - ``returns`` - pd.DataFrame or None
+        - ``cov_matrix`` - pd.DataFrame or None
+
+    - Output:
+
+        - ``weights`` - OrderedDict
+        - ``clusters`` - dict mapping cluster index → list of tickers
+        - ``cluster_linkage`` - linkage matrix
+
+    Examples
+    --------
+    .. code-block:: python
+
+        from pypfopt import NCOpt
+        nco = NCOpt(returns=returns_df)
+        weights = nco.optimize(n_clusters=4, internal_opt="min_variance", meta_opt="erc")
+        nco.portfolio_performance(verbose=True)
+
+    References
+    ----------
+    Lopez de Prado, M. (2019). A Robust Estimator of the Efficient Frontier.
+    *SSRN Working Paper*.  https://ssrn.com/abstract=3469961
+    """
+
+    _VALID_OPT = {"min_variance", "erc", "equal"}
+
+    def __init__(self, returns=None, cov_matrix=None):
+        """
+        Parameters
+        ----------
+        returns : pd.DataFrame, optional
+            Asset historical returns (T × n).
+        cov_matrix : pd.DataFrame, optional
+            Covariance matrix (n × n).
+
+        Raises
+        ------
+        ValueError
+            If neither ``returns`` nor ``cov_matrix`` is provided.
+        TypeError
+            If ``returns`` is not a DataFrame.
+        """
+        if returns is None and cov_matrix is None:
+            raise ValueError("Either returns or cov_matrix must be provided")
+        if returns is not None and not isinstance(returns, pd.DataFrame):
+            raise TypeError("returns are not a dataframe")
+
+        self.returns = returns
+        self.cov_matrix = cov_matrix
+        self.clusters = None
+        self.cluster_linkage = None
+
+        tickers = list(cov_matrix.columns) if returns is None else list(returns.columns)
+        super().__init__(len(tickers), tickers)
+
+    @staticmethod
+    def _get_n_clusters(n_assets: int) -> int:
+        """Default cluster count: floor(sqrt(n_assets)), minimum 2."""
+        return max(2, int(np.floor(np.sqrt(n_assets))))
+
+    @staticmethod
+    def _assign_clusters(linkage_matrix: np.ndarray, n_clusters: int) -> np.ndarray:
+        """
+        Cut a hierarchical dendrogram to obtain *n_clusters* flat clusters.
+
+        Returns an integer array of shape (n_assets,) with cluster labels
+        starting at 0.
+        """
+        labels = sch.fcluster(linkage_matrix, n_clusters, criterion="maxclust")
+        return labels - 1  # zero-indexed
+
+    @staticmethod
+    def _intra_cluster_weights(cov: pd.DataFrame, tickers: list, method: str) -> np.ndarray:
+        """
+        Solve the within-cluster portfolio problem.
+
+        Parameters
+        ----------
+        cov : pd.DataFrame
+            Full covariance matrix.
+        tickers : list
+            Assets in this cluster.
+        method : str
+            One of ``"min_variance"``, ``"erc"``, or ``"equal"``.
+
+        Returns
+        -------
+        np.ndarray
+            Weight vector of length len(tickers), summing to 1.
+        """
+        n = len(tickers)
+        if n == 1:
+            return np.array([1.0])
+
+        cov_slice = cov.loc[tickers, tickers].values
+
+        if method == "min_variance":
+            return _min_var_weights(cov_slice)
+        elif method == "erc":
+            return _erc_weights_ccd(cov_slice)
+        else:  # equal
+            return np.ones(n) / n
+
+    def optimize(
+        self,
+        n_clusters: int = None,
+        internal_opt: str = "min_variance",
+        meta_opt: str = "min_variance",
+        linkage_method: str = "ward",
+    ) -> collections.OrderedDict:
+        """
+        Construct the NCO portfolio.
+
+        Parameters
+        ----------
+        n_clusters : int, optional
+            Number of asset clusters.  Defaults to ``floor(sqrt(n_assets))``.
+        internal_opt : str, optional (default ``"min_variance"``)
+            Within-cluster optimisation objective.
+            One of ``"min_variance"``, ``"erc"``, ``"equal"``.
+        meta_opt : str, optional (default ``"min_variance"``)
+            Across-cluster (meta) optimisation objective.
+            One of ``"min_variance"``, ``"erc"``, ``"equal"``.
+        linkage_method : str, optional (default ``"ward"``)
+            Scipy hierarchical linkage method.
+
+        Returns
+        -------
+        OrderedDict
+            Portfolio weights (asset → weight).
+
+        Raises
+        ------
+        ValueError
+            If ``n_clusters`` exceeds the number of assets, or if an
+            unrecognised optimisation method is provided.
+        """
+        if internal_opt not in self._VALID_OPT:
+            raise ValueError("internal_opt must be one of %s" % self._VALID_OPT)
+        if meta_opt not in self._VALID_OPT:
+            raise ValueError("meta_opt must be one of %s" % self._VALID_OPT)
+
+        n = self.n_assets
+        if n_clusters is None:
+            n_clusters = self._get_n_clusters(n)
+        if n_clusters > n:
+            raise ValueError("n_clusters (%d) cannot exceed n_assets (%d)" % (n_clusters, n))
+        if n_clusters < 2:
+            raise ValueError("n_clusters must be >= 2")
+
+        # --- Clustering ---
+        if self.returns is None:
+            cov = self.cov_matrix
+            corr = cov_to_corr(self.cov_matrix).round(6)
+        else:
+            corr, cov = self.returns.corr(), self.returns.cov()
+
+        tickers = list(corr.columns)
+        matrix = np.sqrt(np.clip((1.0 - corr) / 2.0, a_min=0.0, a_max=1.0))
+        dist = ssd.squareform(matrix, checks=False)
+        self.cluster_linkage = sch.linkage(dist, linkage_method)
+        labels = NCOpt._assign_clusters(self.cluster_linkage, n_clusters)
+
+        # Build cluster → ticker mapping
+        self.clusters = collections.defaultdict(list)
+        for i, label in enumerate(labels):
+            self.clusters[int(label)].append(tickers[i])
+        self.clusters = dict(self.clusters)
+
+        # --- Intra-cluster step ---
+        intra_weights = {}
+        for c, ctickers in self.clusters.items():
+            w_intra = NCOpt._intra_cluster_weights(cov, ctickers, method=internal_opt)
+            intra_weights[c] = pd.Series(w_intra, index=ctickers)
+
+        # --- Build meta-covariance ---
+        # meta_cov[i,j] = w_i' Sigma w_j  (analytic from full cov)
+        cluster_keys = sorted(self.clusters.keys())
+        n_c = len(cluster_keys)
+        meta_cov = np.zeros((n_c, n_c))
+        for ci, c_i in enumerate(cluster_keys):
+            for cj, c_j in enumerate(cluster_keys):
+                w_i = intra_weights[c_i].reindex(tickers).fillna(0.0).values
+                w_j = intra_weights[c_j].reindex(tickers).fillna(0.0).values
+                meta_cov[ci, cj] = float(w_i @ cov.values @ w_j)
+
+        # --- Meta optimisation ---
+        if meta_opt == "min_variance":
+            w_meta = _min_var_weights(meta_cov)
+        elif meta_opt == "erc":
+            w_meta = _erc_weights_ccd(meta_cov)
+        else:
+            w_meta = np.ones(n_c) / n_c
+        w_meta_series = pd.Series(w_meta, index=cluster_keys)
+
+        # --- Combine ---
+        final_weights = pd.Series(0.0, index=tickers)
+        for ci, c in enumerate(cluster_keys):
+            for ticker, w_intra_val in intra_weights[c].items():
+                final_weights[ticker] = w_intra_val * float(w_meta_series[c])
+
+        weights = collections.OrderedDict(final_weights.sort_index())
+        self.set_weights(weights)
+        return weights
+
+    def portfolio_performance(
+        self, verbose: bool = False, risk_free_rate: float = 0.0, frequency: int = 252
+    ):
+        """
+        Calculate (and optionally print) the performance of the NCO portfolio.
+
+        Parameters
+        ----------
+        verbose : bool, optional (default False)
+            Print the performance summary.
+        risk_free_rate : float, optional (default 0.0)
+            Risk-free rate for Sharpe ratio calculation.
+        frequency : int, optional (default 252)
+            Number of trading periods per year.
+
+        Returns
+        -------
+        (float, float, float)
+            Expected return, annual volatility, Sharpe ratio.
         """
         if self.returns is None:
             cov = self.cov_matrix
