@@ -22,6 +22,21 @@ def get_returns():
     return df.pct_change().dropna(how="all")
 
 
+REFERENCE_COV = 1e-4 * np.array(
+    [
+        [4.0, 1.2, 0.3, 0.1, 0.0],
+        [1.2, 1.0, 0.2, 0.1, 0.1],
+        [0.3, 0.2, 9.0, 2.4, 0.6],
+        [0.1, 0.1, 2.4, 1.0, 0.3],
+        [0.0, 0.1, 0.6, 0.3, 2.0],
+    ]
+)
+REFERENCE_WEIGHTS = {
+    2: [0.08993315, 0.35973259, 0.03795409, 0.34158679, 0.17079339],
+    3: [0.14756422, 0.59025686, 0.01573703, 0.14163327, 0.10480862],
+}
+
+
 def get_cov():
     df = get_data()
     returns = df.pct_change().dropna(how="all")
@@ -108,6 +123,14 @@ class TestMinVarWeights:
         np.testing.assert_allclose(w, expected, atol=1e-6)
 
 
+    @pytest.mark.parametrize("scale", [1.0, 1e-4, 1e-8])
+    def test_long_only_solution_does_not_depend_on_scale(self, scale):
+        """The third asset is excluded, the others keep their two-asset optimum."""
+        cov = np.array([[1.0, 0.2, 1.5], [0.2, 2.0, 1.5], [1.5, 1.5, 9.0]])
+        w = _min_var_weights(cov * scale)
+        np.testing.assert_allclose(w, [1.8 / 2.6, 0.8 / 2.6, 0.0], atol=1e-6)
+
+
 # ---------------------------------------------------------------------------
 # HERCOpt — instantiation errors
 # ---------------------------------------------------------------------------
@@ -192,6 +215,40 @@ class TestHERCPortfolio:
         assert diff > 1e-6
 
 
+    def test_invalid_n_clusters_raises(self):
+        for n_clusters in (0, self.herc.n_assets + 1):
+            with pytest.raises(ValueError, match="n_clusters"):
+                self.herc.optimize(n_clusters=n_clusters)
+
+    def test_one_cluster_is_inverse_variance(self):
+        inverse_variance = 1 / get_returns().var()
+        w = pd.Series(self.herc.optimize(n_clusters=1))
+        np.testing.assert_allclose(w, (inverse_variance / inverse_variance.sum())[w.index])
+
+    def test_known_allocation(self):
+        """
+        The clusters are {a}, {b, c} and {d}, where d joins last.
+
+        Their variances are 4, 1.5 and 2, so d gets 5.5 / 7.5, and the rest is
+        split between a and {b, c} in the ratio 1.5 : 4.
+        """
+        cov = pd.DataFrame(np.diag([4.0, 2.0, 2.0, 2.0]), index=list("abcd"), columns=list("abcd"))
+        cov.loc["b", "c"] = cov.loc["c", "b"] = 1.0
+        cov.loc["a", ["b", "c"]] = cov.loc[["b", "c"], "a"] = 0.5
+        w = HERCOpt(cov_matrix=cov).optimize(linkage_method="average", n_clusters=3)
+        rest = 2 / 7.5
+        bc = rest * 4 / 5.5
+        expected = {"a": rest * 1.5 / 5.5, "b": bc / 2, "c": bc / 2, "d": 5.5 / 7.5}
+        assert w == pytest.approx(expected)
+
+    @pytest.mark.parametrize("n_clusters", [2, 3])
+    def test_matches_riskfolio(self, n_clusters):
+        """Reference: Riskfolio-Lib, model="HERC", rm="MV", linkage="ward"."""
+        cov = pd.DataFrame(REFERENCE_COV, index=list("abcde"), columns=list("abcde"))
+        w = HERCOpt(cov_matrix=cov).optimize(n_clusters=n_clusters)
+        np.testing.assert_allclose(list(w.values()), REFERENCE_WEIGHTS[n_clusters], atol=1e-7)
+
+
 # ---------------------------------------------------------------------------
 # HERCOpt vs HRPOpt — sanity comparison
 # ---------------------------------------------------------------------------
@@ -210,7 +267,7 @@ class TestHERCvsHRP:
         assert diff > 1e-4, "HERC and HRP weights are unexpectedly identical"
 
     def test_herc_lower_or_equal_portfolio_variance(self):
-        """HERC uses ERC cluster risk, so its portfolio variance should
+        """HERC's portfolio variance should
         not be dramatically worse than HRP's."""
         returns = get_returns()
         cov = returns.cov().values

@@ -11,8 +11,8 @@ Currently implemented:
 - ``HRPOpt`` implements the Hierarchical Risk Parity (HRP) portfolio. Code reproduced with
   permission from Marcos Lopez de Prado (2016).
 - ``HERCOpt`` implements the Hierarchical Equal Risk Contribution (HERC) portfolio
-  (Raffinot 2018), which uses Equal Risk Contribution weights at each level of the
-  hierarchy rather than the inverse-variance weights used by HRP.
+  (Raffinot 2018), which cuts the tree into clusters and splits the weight along the
+  dendrogram so that the two sides of every split contribute equal risk.
 - ``NCOpt`` implements the Nested Cluster Optimization (NCO) portfolio
   (Lopez de Prado 2019), which optimizes within clusters and then across clusters
   in a two-level nested procedure.
@@ -247,25 +247,27 @@ class HRPOpt(BaseOptimizer):
 
 def _erc_weights_ccd(cov: np.ndarray, tol: float = 1e-12, max_iter: int = 500) -> np.ndarray:
     """
-    Equal Risk Contribution weights via cyclical coordinate descent.
+    Equal Risk Contribution weights via Spinu (2013) cyclical coordinate descent.
 
-    Finds w ≥ 0, sum(w)=1, such that w_i*(Σw)_i = w_j*(Σw)_j for all i, j —
-    i.e., every asset contributes the same fraction to total portfolio variance.
+    Finds w ≥ 0, sum(w)=1 such that every asset contributes the same fraction
+    to total portfolio variance:  w_i*(Σw)_i = w_j*(Σw)_j  for all i, j.
 
-    Uses the Spinu (2013) cyclical coordinate descent: at each step, update
-    w_i to the positive root of  Σ_ii·w_i² + (Σw − Σ_ii·w_i)·w_i − 1/n = 0,
-    then normalise once after all coordinates have been updated.  This
-    unconstrained formulation converges reliably even when the covariance
-    matrix contains negative off-diagonal entries.
+    At each CCD step the exact one-dimensional sub-problem is solved:
+
+        Σᵢᵢ·wᵢ² + (Σw − Σᵢᵢ·wᵢ)·wᵢ − 1/n = 0
+
+    taking its positive root.  Weights are normalised only after convergence.
+    This unconstrained formulation converges reliably for any PD covariance
+    matrix, including those with negative off-diagonal entries.
 
     Parameters
     ----------
     cov : np.ndarray
-        (n, n) covariance matrix (must be PD).
+        (n, n) covariance matrix (must be positive definite).
     tol : float
-        Convergence threshold on max change in weights.
+        Convergence threshold on max absolute change in weights.
     max_iter : int
-        Maximum iterations.
+        Maximum number of full passes over all coordinates.
 
     Returns
     -------
@@ -281,20 +283,25 @@ def _erc_weights_ccd(cov: np.ndarray, tol: float = 1e-12, max_iter: int = 500) -
     if n == 1:
         return np.array([1.0])
 
-    b = 1.0 / n  # equal risk budget per asset
+    # The ERC solution is invariant to multiplying the covariance matrix by
+    # a positive scalar. Normalize its scale so the absolute convergence test
+    # behaves consistently whether returns are expressed as decimals or
+    # percentage points.
+    cov = cov / np.max(np.diag(cov))
+
+    b = 1.0 / n  # equal risk budget
     w = np.ones(n) / n
     for _ in range(max_iter):
         w_prev = w.copy()
         for i in range(n):
             a_ii = float(cov[i, i])
-            # Cross term: (Σw)_i excluding asset i's own contribution
             cross = float(cov[i] @ w) - a_ii * w[i]
-            # Positive root of: a_ii·w_i² + cross·w_i - b = 0
             disc = cross * cross + 4.0 * a_ii * b
             w[i] = (-cross + np.sqrt(max(disc, 0.0))) / (2.0 * a_ii)
-        # Convergence check on unnormalised weights; normalise only at end
         if np.max(np.abs(w - w_prev)) < tol:
             break
+    else:
+        raise RuntimeError(f"ERC solver did not converge after {max_iter} iterations")
 
     w /= w.sum()
     return w
@@ -331,7 +338,8 @@ def _min_var_weights(cov: np.ndarray) -> np.ndarray:
     except np.linalg.LinAlgError:
         pass
 
-    # Long-only constrained via SLSQP
+    # Long-only constrained via SLSQP, whose tolerance is absolute
+    cov = cov / np.trace(cov)
     res = minimize(
         lambda w_: float(w_ @ cov @ w_),
         np.ones(n) / n,
@@ -349,20 +357,15 @@ class HERCOpt(BaseOptimizer):
     A HERCOpt object constructs a Hierarchical Equal Risk Contribution (HERC)
     portfolio (Raffinot, 2018).
 
-    HERC extends Hierarchical Risk Parity (HRP) by replacing the
-    inverse-variance weighting with Equal Risk Contribution (ERC) at every
-    level of the hierarchy.  The structure is otherwise identical to HRP:
+    Hierarchical Risk Parity (HRP) uses the tree only to order the assets, which it
+    then halves repeatedly. HERC follows the tree itself, down to a number of clusters:
 
     1. Compute the correlation-based distance matrix.
-    2. Perform hierarchical clustering.
-    3. Order assets by quasi-diagonal traversal.
-    4. Recursively bisect, allocating between sub-clusters in proportion to
-       the **inverse of each cluster's ERC-portfolio variance** (rather than
-       the inverse-variance-portfolio variance used by HRP).
-
-    Because ERC accounts for within-cluster correlations when computing the
-    cluster's effective risk, HERC tends to produce more balanced risk
-    allocations than HRP, especially when intra-cluster correlations are high.
+    2. Perform hierarchical clustering and cut the tree into clusters.
+    3. The risk of a cluster is the variance of its inverse-variance portfolio.
+    4. From the root down to the clusters, split the weight between the two branches
+       in inverse proportion to the summed risk of the clusters in each branch.
+    5. Within each cluster, use inverse-variance weights.
 
     Instance variables:
 
@@ -389,8 +392,8 @@ class HERCOpt(BaseOptimizer):
 
     References
     ----------
-    Raffinot, T. (2018). Hierarchical clustering-based asset allocation.
-    *Journal of Portfolio Management*, 44(2), 89-99.
+    Raffinot, T. (2018). The Hierarchical Equal Risk Contribution Portfolio.
+    SSRN working paper 3237540.
     """
 
     def __init__(self, returns=None, cov_matrix=None):
@@ -423,69 +426,59 @@ class HERCOpt(BaseOptimizer):
         super().__init__(len(tickers), tickers)
 
     @staticmethod
-    def _get_cluster_var_erc(cov: pd.DataFrame, cluster_items: list) -> float:
+    def _raw_herc_allocation(cov, link, n_clusters):
         """
-        Variance of the ERC portfolio built from *cluster_items*.
+        Split the weight down the tree to the clusters, then within each cluster.
 
         Parameters
         ----------
         cov : pd.DataFrame
-            Full covariance matrix.
-        cluster_items : list
-            Asset names in the cluster.
-
-        Returns
-        -------
-        float
-            Portfolio variance under ERC weights.
-        """
-        cov_slice = cov.loc[cluster_items, cluster_items].values
-        w = _erc_weights_ccd(cov_slice)
-        return float(w @ cov_slice @ w)
-
-    @staticmethod
-    def _raw_herc_allocation(cov: pd.DataFrame, ordered_tickers: list) -> pd.Series:
-        """
-        Recursive bisection allocation using ERC cluster variances.
-
-        Identical in structure to HRP's ``_raw_hrp_allocation``, but calls
-        ``_get_cluster_var_erc`` instead of ``_get_cluster_var`` so that the
-        between-cluster split reflects ERC-weighted risk.
-
-        Parameters
-        ----------
-        cov : pd.DataFrame
-            Full covariance matrix.
-        ordered_tickers : list
-            Tickers ordered by quasi-diagonal traversal.
+            Covariance matrix, in the asset order used for the clustering.
+        link : np.ndarray
+            Linkage matrix.
+        n_clusters : int
+            Number of clusters, at least 1.
 
         Returns
         -------
         pd.Series
             Portfolio weights indexed by ticker.
         """
-        w = pd.Series(1.0, index=ordered_tickers)
-        cluster_items = [ordered_tickers]
+        n = len(cov)
+        nodes = sch.to_tree(link, rd=True)[1]
+        # The last merges are the splits above the cut. Node ids increase towards the root.
+        first_split = 2 * n - n_clusters
 
-        while len(cluster_items) > 0:
-            cluster_items = [
-                i[j:k]
-                for i in cluster_items
-                for j, k in ((0, len(i) // 2), (len(i) // 2, len(i)))
-                if len(i) > 1
-            ]
-            for i in range(0, len(cluster_items), 2):
-                first_cluster = cluster_items[i]
-                second_cluster = cluster_items[i + 1]
-                first_variance = HERCOpt._get_cluster_var_erc(cov, first_cluster)
-                second_variance = HERCOpt._get_cluster_var_erc(cov, second_cluster)
-                alpha = 1 - first_variance / (first_variance + second_variance)
-                w[first_cluster] *= alpha
-                w[second_cluster] *= 1 - alpha
+        risk = {}
+        clusters = []
+        for node in nodes[first_split:]:
+            for child in (node.left, node.right):
+                if child.id < first_split:
+                    clusters.append(child)
+        if n_clusters == 1:
+            clusters.append(nodes[-1])
+        for node in clusters:
+            risk[node.id] = HRPOpt._get_cluster_var(cov, cov.index[node.pre_order()])
+        for node in nodes[first_split:]:
+            risk[node.id] = risk[node.left.id] + risk[node.right.id]
 
+        budget = {nodes[-1].id: 1.0}
+        for node in reversed(nodes[first_split:]):
+            left_risk, right_risk = risk[node.left.id], risk[node.right.id]
+            alpha = 1 - left_risk / (left_risk + right_risk)
+            budget[node.left.id] = budget[node.id] * alpha
+            budget[node.right.id] = budget[node.id] * (1 - alpha)
+
+        w = pd.Series(0.0, index=cov.index)
+        for node in clusters:
+            items = cov.index[node.pre_order()]
+            inverse_variance = 1 / np.diag(cov.loc[items, items])
+            w[items] = budget[node.id] * inverse_variance / inverse_variance.sum()
         return w
 
-    def optimize(self, linkage_method: str = "ward") -> collections.OrderedDict:
+    def optimize(
+        self, linkage_method: str = "ward", n_clusters: int = None
+    ) -> collections.OrderedDict:
         """
         Construct the HERC portfolio.
 
@@ -495,6 +488,9 @@ class HERCOpt(BaseOptimizer):
             Scipy linkage method; any value accepted by
             ``scipy.cluster.hierarchy.linkage``.  Ward's method is recommended
             for HERC as it minimises within-cluster variance at each merge.
+        n_clusters : int, optional
+            Number of clusters.  Defaults to ``floor(sqrt(n_assets))``; the paper
+            chooses it with the gap statistic instead.
 
         Returns
         -------
@@ -504,10 +500,13 @@ class HERCOpt(BaseOptimizer):
         Raises
         ------
         ValueError
-            If ``linkage_method`` is not recognised by scipy.
+            If ``linkage_method`` is not recognised by scipy, or if ``n_clusters`` is
+            not between 1 and the number of assets.
         """
-        if linkage_method not in sch._LINKAGE_METHODS:
-            raise ValueError("linkage_method must be one recognised by scipy")
+        if n_clusters is None:
+            n_clusters = NCOpt._get_n_clusters(self.n_assets)
+        if not 1 <= n_clusters <= self.n_assets:
+            raise ValueError("n_clusters must be between 1 and n_assets")
 
         if self.returns is None:
             cov = self.cov_matrix
@@ -519,10 +518,7 @@ class HERCOpt(BaseOptimizer):
         dist = ssd.squareform(matrix, checks=False)
 
         self.clusters = sch.linkage(dist, linkage_method)
-        sort_ix = HRPOpt._get_quasi_diag(self.clusters)
-        ordered_tickers = corr.index[sort_ix].tolist()
-
-        herc = HERCOpt._raw_herc_allocation(cov, ordered_tickers)
+        herc = HERCOpt._raw_herc_allocation(cov, self.clusters, n_clusters)
         weights = collections.OrderedDict(herc.sort_index())
         self.set_weights(weights)
         return weights
@@ -729,8 +725,6 @@ class NCOpt(BaseOptimizer):
             raise ValueError("internal_opt must be one of %s" % self._VALID_OPT)
         if meta_opt not in self._VALID_OPT:
             raise ValueError("meta_opt must be one of %s" % self._VALID_OPT)
-        if linkage_method not in sch._LINKAGE_METHODS:
-            raise ValueError("linkage_method must be one recognised by scipy")
 
         n = self.n_assets
         if n_clusters is None:
@@ -777,11 +771,6 @@ class NCOpt(BaseOptimizer):
                 meta_cov[ci, cj] = float(w_i @ cov.values @ w_j)
 
         # --- Meta optimisation ---
-        meta_cov_df = pd.DataFrame(
-            meta_cov,
-            index=["c%d" % k for k in cluster_keys],
-            columns=["c%d" % k for k in cluster_keys],
-        )
         if meta_opt == "min_variance":
             w_meta = _min_var_weights(meta_cov)
         elif meta_opt == "erc":
