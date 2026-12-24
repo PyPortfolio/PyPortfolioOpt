@@ -30,7 +30,7 @@ from skbase.utils.dependencies import _check_soft_dependencies
 from .expected_returns import returns_from_prices
 
 
-def _check_returns(returns):
+def _check_returns(returns, warn_if_short=True):
     """
     Raise a ValueError if there are fewer than 2 return observations, since a
     covariance estimate is undefined in that case (and silently degenerates to
@@ -40,6 +40,8 @@ def _check_returns(returns):
     ----------
     returns : pd.DataFrame
         (daily) percentage returns of the assets
+    warn_if_short : bool, optional
+        whether to warn when there are fewer observations than assets.
     """
     n_obs = len(returns.dropna(how="all"))
     if n_obs < 2:
@@ -47,7 +49,7 @@ def _check_returns(returns):
             "Covariance estimation requires at least 2 return observations, "
             f"but got {n_obs}. Pass a longer price/returns history."
         )
-    if n_obs < returns.shape[1]:
+    if warn_if_short and n_obs < returns.shape[1]:
         warnings.warn(
             f"Only {n_obs} return observations for {returns.shape[1]} assets. "
             "The covariance estimate is likely to be unreliable; consider "
@@ -487,7 +489,8 @@ class CovarianceShrinkage:
             self.X = prices.dropna(how="all")
         else:
             self.X = returns_from_prices(prices, log_returns).dropna(how="all")
-        _check_returns(self.X)
+        # shrinkage is meant for short histories, so no warning about those
+        _check_returns(self.X, warn_if_short=False)
 
         self.S = self.X.cov().values
         self.delta = None  # shrinkage constant

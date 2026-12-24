@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -405,3 +407,11 @@ def test_sample_cov_warns_when_observations_below_asset_count():
     )
     with pytest.warns(UserWarning):
         risk_models.sample_cov(prices)
+
+
+def test_covariance_shrinkage_no_warning_when_observations_below_asset_count():
+    prices = get_data().iloc[:6]
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        risk_models.CovarianceShrinkage(prices).ledoit_wolf()
+    assert not [w for w in caught if "return observations" in str(w.message)]
