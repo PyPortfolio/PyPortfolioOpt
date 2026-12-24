@@ -45,15 +45,17 @@ def _check_prices_positive(prices):
     touches zero (e.g. WTI crude going negative in April 2020). Leading NaNs
     (an asset that starts trading later) are ignored.
     """
-    non_positive = prices <= 0
-    if non_positive.to_numpy().any():
-        for asset in prices.columns[non_positive.any()]:
-            first_date = prices.index[non_positive[asset]][0]
-            raise ValueError(
-                f"Non-positive price for asset '{asset}' on {first_date}: "
-                f"{prices.loc[first_date, asset]}. Percentage/log returns are "
-                "undefined for non-positive prices; use absolute returns instead."
-            )
+    frame = prices.to_frame() if isinstance(prices, pd.Series) else prices
+    non_positive = (frame <= 0).fillna(False).to_numpy(dtype=bool)
+    if non_positive.any():
+        rows, columns = np.nonzero(non_positive)
+        column = columns.min()
+        row = rows[columns == column][0]
+        raise ValueError(
+            f"Non-positive price for asset '{frame.columns[column]}' on "
+            f"{frame.index[row]}: {frame.iat[row, column]}. Percentage/log returns "
+            "are undefined for non-positive prices; use absolute returns instead."
+        )
 
 
 def returns_from_prices(prices, log_returns=False):

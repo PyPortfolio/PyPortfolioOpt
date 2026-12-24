@@ -330,3 +330,11 @@ def test_log_return_passthrough():
         except AssertionError:
             return
         assert False
+
+
+def test_returns_from_prices_non_positive_series():
+    prices = pd.Series(
+        [10.0, -1.0, 12.0], index=pd.date_range("2020-03-02", periods=3), name="CL"
+    )
+    with pytest.raises(ValueError, match="asset 'CL'"):
+        expected_returns.returns_from_prices(prices)
