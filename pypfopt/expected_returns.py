@@ -293,7 +293,7 @@ def capm_return(
         # Append market return to right and compute sample covariance matrix
         returns["mkt"] = returns.mean(axis=1)
     else:
-        market_returns.columns = ["mkt"]
+        market_returns = market_returns.set_axis(["mkt"], axis=1)
         returns = returns.join(market_returns, how="left")
 
     _check_returns(returns)
