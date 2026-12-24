@@ -250,6 +250,18 @@ def test_capm_with_benchmark():
     assert (mu2 >= mu).all()
 
 
+def test_capm_return_does_not_modify_benchmark_returns():
+    asset_returns = pd.DataFrame({"A": [0.01, -0.02, 0.03], "B": [0.03, 0.01, -0.02]})
+    benchmark_returns = pd.DataFrame({"Benchmark": [0.02, -0.01, 0.01]})
+    original_benchmark = benchmark_returns.copy(deep=True)
+
+    expected_returns.capm_return(
+        asset_returns, market_prices=benchmark_returns, returns_data=True, frequency=1
+    )
+
+    pd.testing.assert_frame_equal(benchmark_returns, original_benchmark)
+
+
 def test_risk_matrix_and_returns_data():
     # Test the switcher method for simple calls
     df = get_data()
