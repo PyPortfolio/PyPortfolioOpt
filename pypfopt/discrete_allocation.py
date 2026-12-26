@@ -163,7 +163,9 @@ class DiscreteAllocation:
         Parameters
         ----------
         reinvest : bool, optional
-            whether or not to reinvest cash gained from shorting. Defaults to False.
+            whether to add actual short sale proceeds to the long budget.
+            If True, leftover funds are the unspent cash after reinvestment.
+            Defaults to False.
         verbose : bool, optional
             print error analysis? Defaults to False.
 
@@ -189,17 +191,6 @@ class DiscreteAllocation:
 
             # Construct long-only discrete allocations for each
             short_val = self.total_portfolio_value * self.short_ratio
-            long_val = self.total_portfolio_value
-            if reinvest:
-                long_val += short_val
-
-            if verbose:
-                print("\nAllocating long sub-portfolio...")
-            da1 = DiscreteAllocation(
-                longs, self.latest_prices[longs.keys()], total_portfolio_value=long_val
-            )
-            long_alloc, long_leftover = da1.greedy_portfolio()
-
             if verbose:
                 print("\nAllocating short sub-portfolio...")
             da2 = DiscreteAllocation(
@@ -208,6 +199,21 @@ class DiscreteAllocation:
                 total_portfolio_value=short_val,
             )
             short_alloc, short_leftover = da2.greedy_portfolio()
+
+            long_val = self.total_portfolio_value
+            if reinvest:
+                # Only the shares actually sold short generate cash.
+                long_val += sum(
+                    shares * self.latest_prices[t] for t, shares in short_alloc.items()
+                )
+
+            if verbose:
+                print("\nAllocating long sub-portfolio...")
+            da1 = DiscreteAllocation(
+                longs, self.latest_prices[longs.keys()], total_portfolio_value=long_val
+            )
+            long_alloc, long_leftover = da1.greedy_portfolio()
+
             short_alloc = {t: -w for t, w in short_alloc.items()}
 
             # Combine and return
@@ -215,6 +221,8 @@ class DiscreteAllocation:
             self.allocation.update(short_alloc)
             self.allocation = self._remove_zero_positions(self.allocation)
 
+            if reinvest:
+                return self.allocation, long_leftover
             return self.allocation, long_leftover + short_leftover
 
         # Otherwise, portfolio is long only and we proceed with greedy algo
@@ -292,7 +300,9 @@ class DiscreteAllocation:
         Parameters
         ----------
         reinvest : bool, optional
-            whether or not to reinvest cash gained from shorting. Defaults to False.
+            whether to add actual short sale proceeds to the long budget.
+            If True, leftover funds are the unspent cash after reinvestment.
+            Defaults to False.
         verbose : bool, optional
             print error analysis? Defaults to False.
         solver : str, optional
@@ -329,17 +339,6 @@ class DiscreteAllocation:
 
             # Construct long-only discrete allocations for each
             short_val = self.total_portfolio_value * self.short_ratio
-            long_val = self.total_portfolio_value
-            if reinvest:
-                long_val += short_val
-
-            if verbose:
-                print("\nAllocating long sub-portfolio:")
-            da1 = DiscreteAllocation(
-                longs, self.latest_prices[longs.keys()], total_portfolio_value=long_val
-            )
-            long_alloc, long_leftover = da1.lp_portfolio(solver=solver)
-
             if verbose:
                 print("\nAllocating short sub-portfolio:")
             da2 = DiscreteAllocation(
@@ -348,12 +347,29 @@ class DiscreteAllocation:
                 total_portfolio_value=short_val,
             )
             short_alloc, short_leftover = da2.lp_portfolio(solver=solver)
+
+            long_val = self.total_portfolio_value
+            if reinvest:
+                # Only the shares actually sold short generate cash.
+                long_val += sum(
+                    shares * self.latest_prices[t] for t, shares in short_alloc.items()
+                )
+
+            if verbose:
+                print("\nAllocating long sub-portfolio:")
+            da1 = DiscreteAllocation(
+                longs, self.latest_prices[longs.keys()], total_portfolio_value=long_val
+            )
+            long_alloc, long_leftover = da1.lp_portfolio(solver=solver)
+
             short_alloc = {t: -w for t, w in short_alloc.items()}
 
             # Combine and return
             self.allocation = long_alloc.copy()
             self.allocation.update(short_alloc)
             self.allocation = self._remove_zero_positions(self.allocation)
+            if reinvest:
+                return self.allocation, long_leftover
             return self.allocation, long_leftover + short_leftover
 
         p = self.latest_prices.values

@@ -178,6 +178,22 @@ def test_greedy_portfolio_allocation_short_different_params():
     np.testing.assert_almost_equal(long_total + short_total + leftover, 75000)
 
 
+@pytest.mark.parametrize("method", ["greedy_portfolio", "lp_portfolio"])
+@pytest.mark.parametrize("short_price", [200.0, 240.0])
+def test_reinvest_only_actual_short_proceeds(method, short_price):
+    prices = pd.Series({"LONG": 100.0, "SHORT": short_price})
+    da = DiscreteAllocation(
+        {"LONG": 1.3, "SHORT": -0.3}, prices, total_portfolio_value=1000
+    )
+    allocation, leftover = getattr(da, method)(reinvest=True)
+
+    # Only one share fits in the 300 short budget.
+    assert allocation == {"LONG": 12, "SHORT": -1}
+    assert leftover == pytest.approx(short_price - 200, abs=1e-5)
+    net_cost = sum(prices[t] * shares for t, shares in allocation.items())
+    assert net_cost + leftover == pytest.approx(1000)
+
+
 def test_greedy_portfolio_allocation_short_different_params_reinvest():
     ef = setup_efficient_frontier(weight_bounds=(-1, 1))
     w = ef.max_sharpe(risk_free_rate=0.02)
@@ -220,7 +236,7 @@ def test_greedy_portfolio_allocation_short_different_params_reinvest():
         else:
             short_total -= num * latest_prices[ticker]
 
-    np.testing.assert_almost_equal(long_total + short_total + leftover, 100000)
+    np.testing.assert_almost_equal(long_total - short_total + leftover, 50000)
 
 
 def test_lp_portfolio_allocation():
@@ -364,7 +380,7 @@ def test_lp_portfolio_allocation_short_reinvest():
             short_total -= num * latest_prices[ticker]
 
     np.testing.assert_almost_equal(
-        long_total + short_total + leftover, 16000, decimal=5
+        long_total - short_total + leftover, 10000, decimal=5
     )
 
 
