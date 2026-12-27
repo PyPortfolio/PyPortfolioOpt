@@ -299,3 +299,83 @@ def test_log_return_passthrough():
         except AssertionError:
             return
         assert False
+
+def test_mean_historical_return_log_returns_compounding():
+    prices = get_data()
+    frequency = 252
+    log_returns = expected_returns.returns_from_prices(prices, log_returns=True)
+
+    result = expected_returns.mean_historical_return(
+        prices, frequency=frequency, log_returns=True
+    )
+    expected = np.exp(log_returns.mean() * frequency) - 1
+
+    pd.testing.assert_series_equal(result, expected)
+    # Both representations describe the same compounded price growth.
+    simple_result = expected_returns.mean_historical_return(
+        prices, frequency=frequency
+    )
+    pd.testing.assert_series_equal(result, simple_result, rtol=1e-10, atol=1e-12)
+
+
+def test_mean_historical_return_log_returns_data_flag_keeps_simple_return_formula():
+    prices = get_data()
+    simple_returns = expected_returns.returns_from_prices(prices)
+
+    result = expected_returns.mean_historical_return(
+        simple_returns, returns_data=True, log_returns=True
+    )
+    expected = (1 + simple_returns).prod() ** (
+        252 / simple_returns.count()
+    ) - 1
+
+    pd.testing.assert_series_equal(result, expected)
+
+
+def test_ema_historical_return_log_returns_compounding():
+    prices = get_data()
+    frequency = 252
+    span = 60
+    log_returns = expected_returns.returns_from_prices(prices, log_returns=True)
+
+    result = expected_returns.ema_historical_return(
+        prices, span=span, frequency=frequency, log_returns=True
+    )
+    expected = np.exp(
+        log_returns.ewm(span=span).mean().iloc[-1] * frequency
+    ) - 1
+
+    pd.testing.assert_series_equal(result, expected)
+
+
+@pytest.mark.parametrize("with_benchmark", [False, True])
+def test_capm_return_log_returns_compounding(with_benchmark):
+    prices = get_data()
+    market_prices = get_benchmark_data() if with_benchmark else None
+    frequency = 252
+    risk_free_rate = 0.02
+
+    log_returns = expected_returns.returns_from_prices(prices, log_returns=True)
+    if market_prices is None:
+        log_returns["mkt"] = log_returns.mean(axis=1)
+    else:
+        market_returns = expected_returns.returns_from_prices(
+            market_prices, log_returns=True
+        )
+        market_returns.columns = ["mkt"]
+        log_returns = log_returns.join(market_returns, how="left")
+
+    covariance = log_returns.cov()
+    betas = (covariance["mkt"] / covariance.loc["mkt", "mkt"]).drop("mkt")
+    market_return = np.exp(log_returns["mkt"].mean() * frequency) - 1
+    expected = risk_free_rate + betas * (market_return - risk_free_rate)
+
+    result = expected_returns.capm_return(
+        prices,
+        market_prices=market_prices,
+        risk_free_rate=risk_free_rate,
+        frequency=frequency,
+        log_returns=True,
+    )
+
+    pd.testing.assert_series_equal(result, expected, rtol=1e-10, atol=1e-12)
