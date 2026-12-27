@@ -662,3 +662,39 @@ def test_idzorek_with_priors():
     )
     # Check that bl.cov() has been called and used
     assert bl.posterior_cov is not None
+
+
+@pytest.mark.parametrize("two_dimensional", [False, True])
+def test_labeled_prior_is_aligned_to_covariance(two_dimensional):
+    S = risk_models.sample_cov(get_data()).iloc[:3, :3]
+    x, y, z = S.columns
+    # Explicit values and identity order provide the reference result.
+    prior = pd.Series({x: 0.02, y: 0.08, z: 0.11})
+    views = {x: 0.06, z: 0.09}
+    expected = BlackLittermanModel(
+        S, pi=prior.to_numpy(), absolute_views=views
+    ).bl_returns()
+    reordered = prior.iloc[::-1]
+    model = BlackLittermanModel(
+        S,
+        pi=reordered.to_frame() if two_dimensional else reordered,
+        absolute_views=views,
+    )
+    pd.testing.assert_series_equal(model.bl_returns(), expected)
+
+
+def test_labeled_prior_rejects_mismatched_labels_and_keeps_positional_inputs():
+    S = risk_models.sample_cov(get_data()).iloc[:3, :3]
+    x, y, _ = S.columns
+    views = {x: 0.06}
+    for index in ([x, y, "unknown"], [x, x, y]):
+        with pytest.raises(ValueError, match="prior return labels"):
+            BlackLittermanModel(
+                S, pi=pd.Series([0.02, 0.08, 0.11], index=index), absolute_views=views
+            )
+    prior = [0.02, 0.08, 0.11]
+    expected = BlackLittermanModel(
+        S, pi=np.array(prior), absolute_views=views
+    ).bl_returns()
+    positional = BlackLittermanModel(S, pi=pd.Series(prior), absolute_views=views)
+    pd.testing.assert_series_equal(positional.bl_returns(), expected)
