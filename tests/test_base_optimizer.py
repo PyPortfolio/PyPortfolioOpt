@@ -78,6 +78,51 @@ def test_bound_input_types():
     assert setup_efficient_frontier(weight_bounds=bounds)
 
 
+def _two_asset_frontier(weight_bounds):
+    return EfficientFrontier(
+        np.array([0.10, 0.12]), np.diag([0.04, 0.05]), weight_bounds=weight_bounds
+    )
+
+
+@pytest.mark.parametrize("as_type", [np.array, pd.Series])
+def test_two_assets_lower_upper_arrays(as_type):
+    # two assets, so the pair has the same length as a per-asset collection
+    ef = _two_asset_frontier((as_type([0.0, 0.7]), as_type([0.5, 1.0])))
+    np.testing.assert_allclose(ef._lower_bounds, [0.0, 0.7])
+    np.testing.assert_allclose(ef._upper_bounds, [0.5, 1.0])
+
+    ef.min_volatility()
+    np.testing.assert_allclose(ef.weights, [0.3, 0.7], atol=1e-4)
+
+
+@pytest.mark.parametrize(
+    "bounds",
+    [
+        [(0.0, 0.5), (0.7, 1.0)],
+        ((0.0, 0.5), (0.7, 1.0)),
+        np.array([(0.0, 0.5), (0.7, 1.0)]),
+    ],
+)
+def test_two_assets_per_asset_bounds(bounds):
+    ef = _two_asset_frontier(bounds)
+    np.testing.assert_allclose(ef._lower_bounds, [0.0, 0.7])
+    np.testing.assert_allclose(ef._upper_bounds, [0.5, 1.0])
+
+
+@pytest.mark.parametrize(
+    "bounds, lower, upper",
+    [
+        ((None, None), -1, 1),
+        ((None, 0.8), -1, 0.8),
+        ((np.int64(0), np.int64(1)), 0, 1),
+    ],
+)
+def test_two_assets_single_pair(bounds, lower, upper):
+    ef = _two_asset_frontier(bounds)
+    np.testing.assert_allclose(ef._lower_bounds, [lower, lower])
+    np.testing.assert_allclose(ef._upper_bounds, [upper, upper])
+
+
 def test_bound_failure():
     # Ensure optimization fails when lower bound is too high or upper bound is too low
     ef = setup_efficient_frontier(weight_bounds=(0.06, 0.13))
