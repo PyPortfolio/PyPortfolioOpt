@@ -238,10 +238,16 @@ class BaseConvexOptimizer(BaseOptimizer):
         tuple pair of np.ndarray
             bounds suitable for cvxpy
         """
+        is_scalar = test_bounds[0] is None or np.isscalar(test_bounds[0])
+        # With two assets, a (lower, upper) pair of arrays also has length n_assets.
+        is_array_pair = (
+            isinstance(test_bounds, (tuple, list))
+            and len(test_bounds) == 2
+            and all(isinstance(b, (np.ndarray, pd.Series)) for b in test_bounds)
+        )
+
         # If it is a collection with the right length, assume they are all bounds.
-        if len(test_bounds) == self.n_assets and not isinstance(
-            test_bounds[0], (float, int)
-        ):
+        if len(test_bounds) == self.n_assets and not (is_scalar or is_array_pair):
             bounds = np.array(test_bounds, dtype=float)
             self._lower_bounds = np.nan_to_num(bounds[:, 0], nan=-np.inf)
             self._upper_bounds = np.nan_to_num(bounds[:, 1], nan=np.inf)
