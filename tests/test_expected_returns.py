@@ -300,6 +300,7 @@ def test_log_return_passthrough():
             return
         assert False
 
+
 def test_mean_historical_return_log_returns_compounding():
     prices = get_data()
     frequency = 252
@@ -312,9 +313,7 @@ def test_mean_historical_return_log_returns_compounding():
 
     pd.testing.assert_series_equal(result, expected)
     # Both representations describe the same compounded price growth.
-    simple_result = expected_returns.mean_historical_return(
-        prices, frequency=frequency
-    )
+    simple_result = expected_returns.mean_historical_return(prices, frequency=frequency)
     pd.testing.assert_series_equal(result, simple_result, rtol=1e-10, atol=1e-12)
 
 
@@ -325,9 +324,7 @@ def test_mean_historical_return_log_returns_data_flag_keeps_simple_return_formul
     result = expected_returns.mean_historical_return(
         simple_returns, returns_data=True, log_returns=True
     )
-    expected = (1 + simple_returns).prod() ** (
-        252 / simple_returns.count()
-    ) - 1
+    expected = (1 + simple_returns).prod() ** (252 / simple_returns.count()) - 1
 
     pd.testing.assert_series_equal(result, expected)
 
@@ -341,9 +338,7 @@ def test_ema_historical_return_log_returns_compounding():
     result = expected_returns.ema_historical_return(
         prices, span=span, frequency=frequency, log_returns=True
     )
-    expected = np.exp(
-        log_returns.ewm(span=span).mean().iloc[-1] * frequency
-    ) - 1
+    expected = np.exp(log_returns.ewm(span=span).mean().iloc[-1] * frequency) - 1
 
     pd.testing.assert_series_equal(result, expected)
 
