@@ -156,8 +156,11 @@ class BlackLittermanModel(BaseOptimizer):
         ----------
         cov_matrix : pd.DataFrame or np.ndarray
             NxN covariance matrix of returns
-        pi : np.ndarray or pd.Series, optional
+        pi : np.ndarray, pd.Series or pd.DataFrame, optional
             Nx1 prior estimate of returns, defaults to None.
+            With a covariance DataFrame, a pandas prior with a non-default index
+            must contain the covariance asset labels and is aligned to their order.
+            Arrays and a default RangeIndex use positional order.
             If pi="market", calculate a market-implied prior (requires market_caps
             to be passed).
             If pi="equal", use an equal-weighted prior.
@@ -276,6 +279,25 @@ class BlackLittermanModel(BaseOptimizer):
             warnings.warn("Running Black-Litterman with no prior.")
             self.pi = np.zeros((self.n_assets, 1))
         elif isinstance(pi, (pd.Series, pd.DataFrame)):
+            if (
+                isinstance(self._raw_cov_matrix, pd.DataFrame)
+                and len(pi) == self.n_assets
+                and not (
+                    isinstance(pi.index, pd.RangeIndex)
+                    and pi.index.equals(pd.RangeIndex(len(pi)))
+                )
+            ):
+                # Keep explicitly labeled priors tied to their covariance asset.
+                tickers = pd.Index(self.tickers)
+                if (
+                    not pi.index.is_unique
+                    or not tickers.is_unique
+                    or not tickers.isin(pi.index).all()
+                ):
+                    raise ValueError(
+                        "prior return labels must match covariance asset labels"
+                    )
+                pi = pi.reindex(tickers)
             self.pi = pi.values.reshape(-1, 1)
         elif isinstance(pi, np.ndarray):
             self.pi = pi.reshape(-1, 1)
