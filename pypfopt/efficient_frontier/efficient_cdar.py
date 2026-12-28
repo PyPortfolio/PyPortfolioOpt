@@ -7,6 +7,7 @@ import warnings
 
 import cvxpy as cp
 import numpy as np
+import pandas as pd
 
 from .. import objective_functions
 from .efficient_frontier import EfficientFrontier
@@ -82,9 +83,13 @@ class EfficientCDaR(EfficientFrontier):
         TypeError
             if ``expected_returns`` is not a series, list or array
         """
+        # unsupported types raise a TypeError in _validate_returns below
+        labelled = isinstance(returns, pd.DataFrame)
         super().__init__(
             expected_returns=expected_returns,
-            cov_matrix=np.zeros((len(expected_returns),) * 2),  # dummy
+            cov_matrix=self._make_dummy_cov_matrix(
+                returns if labelled else np.asarray(returns)
+            ),
             weight_bounds=weight_bounds,
             solver=solver,
             verbose=verbose,

@@ -457,3 +457,29 @@ def test_parametrization():
     cv = setup_efficient_cvar()
     cv.efficient_return(0.25)
     cv.efficient_return(0.25)
+
+
+@pytest.mark.parametrize("as_list", [True, False])
+def test_min_cvar_keeps_tickers_without_labelled_expected_returns(as_list):
+    # Issue 517
+    df = get_data()
+    historical_rets = expected_returns.returns_from_prices(df).dropna()
+    mu = expected_returns.mean_historical_return(df)
+
+    unconstrained = EfficientCVaR(mu, historical_rets).min_cvar()
+    largest = max(unconstrained, key=unconstrained.get)
+    assert unconstrained[largest] > 0.1
+    sector_mapper = {t: "capped" if t == largest else "other" for t in df.columns}
+
+    ef = EfficientCVaR(list(mu) if as_list else None, historical_rets)
+    assert ef.tickers == list(df.columns)
+    ef.add_sector_constraints(sector_mapper, {}, {"capped": 0.1})
+    w = ef.min_cvar()
+    assert w[largest] <= 0.1 + 1e-4
+
+
+def test_min_cvar_array_returns_uses_integer_tickers():
+    df = get_data()
+    historical_rets = expected_returns.returns_from_prices(df).dropna()
+    ef = EfficientCVaR(None, historical_rets.to_numpy())
+    assert ef.tickers == list(range(len(df.columns)))

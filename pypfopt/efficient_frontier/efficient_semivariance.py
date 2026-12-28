@@ -95,7 +95,7 @@ class EfficientSemivariance(EfficientFrontier):
         # Instantiate parent
         super().__init__(
             expected_returns=expected_returns,
-            cov_matrix=np.zeros((returns.shape[1],) * 2),  # dummy
+            cov_matrix=self._make_dummy_cov_matrix(returns),
             weight_bounds=weight_bounds,
             solver=solver,
             verbose=verbose,

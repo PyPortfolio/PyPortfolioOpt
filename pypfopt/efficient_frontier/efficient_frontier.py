@@ -146,6 +146,20 @@ class EfficientFrontier(BaseConvexOptimizer):
         else:
             raise TypeError("cov_matrix is not a dataframe or array")
 
+    @staticmethod
+    def _make_dummy_cov_matrix(returns):
+        """
+        Helper method to make a zero covariance matrix for efficient frontiers that
+        optimise on returns. It is labelled so that tickers are kept when
+        ``expected_returns`` has no labels.
+        """
+        cov_matrix = np.zeros((returns.shape[1],) * 2)
+        if isinstance(returns, pd.DataFrame):
+            return pd.DataFrame(
+                cov_matrix, index=returns.columns, columns=returns.columns
+            )
+        return cov_matrix
+
     def _validate_returns(self, returns):
         """
         Helper method to validate daily returns (needed for some efficient frontiers)
