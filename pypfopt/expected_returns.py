@@ -166,6 +166,8 @@ def mean_historical_return(
 
     _check_returns(returns)
     if compounding:
+        if log_returns and not returns_data:
+            return np.exp(returns.mean() * frequency) - 1
         return (1 + returns).prod() ** (frequency / returns.count()) - 1
     else:
         return returns.mean() * frequency
@@ -218,7 +220,10 @@ def ema_historical_return(
 
     _check_returns(returns)
     if compounding:
-        return (1 + returns.ewm(span=span).mean().iloc[-1]) ** frequency - 1
+        mean_returns = returns.ewm(span=span).mean().iloc[-1]
+        if log_returns and not returns_data:
+            return np.exp(mean_returns * frequency) - 1
+        return (1 + mean_returns) ** frequency - 1
     else:
         return returns.ewm(span=span).mean().iloc[-1] * frequency
 
@@ -291,7 +296,12 @@ def capm_return(
     # Use the equally-weighted dataset as a proxy for the market
     if market_returns is None:
         # Append market return to right and compute sample covariance matrix
-        returns["mkt"] = returns.mean(axis=1)
+        if log_returns and not returns_data:
+            # Convert the equally-weighted simple portfolio return to log returns.
+            market_returns = returns_from_prices(prices).mean(axis=1)
+            returns["mkt"] = np.log1p(market_returns)
+        else:
+            returns["mkt"] = returns.mean(axis=1)
     else:
         market_returns.columns = ["mkt"]
         returns = returns.join(market_returns, how="left")
@@ -305,9 +315,12 @@ def capm_return(
     betas = betas.drop("mkt")
     # Find mean market return on a given time period
     if compounding:
-        mkt_mean_ret = (1 + returns["mkt"]).prod() ** (
-            frequency / returns["mkt"].count()
-        ) - 1
+        if log_returns and not returns_data:
+            mkt_mean_ret = np.exp(returns["mkt"].mean() * frequency) - 1
+        else:
+            mkt_mean_ret = (1 + returns["mkt"]).prod() ** (
+                frequency / returns["mkt"].count()
+            ) - 1
     else:
         mkt_mean_ret = returns["mkt"].mean() * frequency
 
