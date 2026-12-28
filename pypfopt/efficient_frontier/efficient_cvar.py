@@ -6,7 +6,6 @@ generates portfolios along the mean-CVaR frontier.
 import warnings
 
 import cvxpy as cp
-import numpy as np
 
 from .. import objective_functions
 from .efficient_frontier import EfficientFrontier
@@ -85,7 +84,7 @@ class EfficientCVaR(EfficientFrontier):
         """
         super().__init__(
             expected_returns=expected_returns,
-            cov_matrix=np.zeros((returns.shape[1],) * 2),  # dummy
+            cov_matrix=self._make_dummy_cov_matrix(returns),
             weight_bounds=weight_bounds,
             solver=solver,
             verbose=verbose,
