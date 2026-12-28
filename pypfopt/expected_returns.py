@@ -296,7 +296,12 @@ def capm_return(
     # Use the equally-weighted dataset as a proxy for the market
     if market_returns is None:
         # Append market return to right and compute sample covariance matrix
-        returns["mkt"] = returns.mean(axis=1)
+        if log_returns and not returns_data:
+            # Convert the equally-weighted simple portfolio return to log returns.
+            market_returns = returns_from_prices(prices).mean(axis=1)
+            returns["mkt"] = np.log1p(market_returns)
+        else:
+            returns["mkt"] = returns.mean(axis=1)
     else:
         market_returns.columns = ["mkt"]
         returns = returns.join(market_returns, how="left")

@@ -346,7 +346,9 @@ def test_capm_return_log_returns_compounding(with_benchmark):
 
     log_returns = expected_returns.returns_from_prices(prices, log_returns=True)
     if market_prices is None:
-        log_returns["mkt"] = log_returns.mean(axis=1)
+        # The proxy is the log return of a daily-rebalanced equal-weighted portfolio.
+        market_returns = expected_returns.returns_from_prices(prices).mean(axis=1)
+        log_returns["mkt"] = np.log1p(market_returns)
     else:
         market_returns = expected_returns.returns_from_prices(
             market_prices, log_returns=True
@@ -368,3 +370,13 @@ def test_capm_return_log_returns_compounding(with_benchmark):
     )
 
     pd.testing.assert_series_equal(result, expected, rtol=1e-10, atol=1e-12)
+
+
+def test_capm_return_log_returns_data_keeps_simple_return_semantics():
+    prices = get_data()
+    returns = expected_returns.returns_from_prices(prices)
+
+    result = expected_returns.capm_return(returns, returns_data=True, log_returns=True)
+    expected = expected_returns.capm_return(returns, returns_data=True)
+
+    pd.testing.assert_series_equal(result, expected)
