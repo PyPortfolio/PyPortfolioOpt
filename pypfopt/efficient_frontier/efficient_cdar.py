@@ -9,6 +9,7 @@ import cvxpy as cp
 import numpy as np
 
 from .. import objective_functions
+from .efficient_cvar import _expected_shortfall
 from .efficient_frontier import EfficientFrontier
 
 
@@ -239,8 +240,10 @@ class EfficientCDaR(EfficientFrontier):
 
     def portfolio_performance(self, verbose=False):
         """
-        After optimising, calculate (and optionally print) the performance of the optimal
-        portfolio, specifically: expected return, CDaR
+        Calculate the expected return and CDaR of the optimised portfolio.
+
+        The reported CDaR is computed from the portfolio weights and historical
+        returns, even when the risk constraint is slack.
 
         Parameters
         ----------
@@ -261,10 +264,12 @@ class EfficientCDaR(EfficientFrontier):
             self.weights, self.expected_returns, negative=False
         )
 
-        cdar = self._alpha + 1.0 / (len(self.returns) * (1 - self._beta)) * cp.sum(
-            self._z
-        )
-        cdar_val = cdar.value
+        # Include the initial zero only when computing running peaks.
+        cumulative = np.r_[
+            0.0, np.cumsum(self.returns.to_numpy(dtype=float) @ self.weights)
+        ]
+        drawdowns = np.maximum.accumulate(cumulative) - cumulative
+        cdar_val = _expected_shortfall(drawdowns[1:], self._beta)
 
         if verbose:
             print("Expected annual return: {:.1f}%".format(100 * mu))

@@ -12,6 +12,12 @@ from .. import objective_functions
 from .efficient_frontier import EfficientFrontier
 
 
+def _expected_shortfall(losses, beta):
+    """Average the worst (1 - beta) fraction of losses, weighting ties at the cutoff."""
+    threshold = np.quantile(losses, beta, method="inverted_cdf")
+    return threshold + np.maximum(losses - threshold, 0).mean() / (1 - beta)
+
+
 class EfficientCVaR(EfficientFrontier):
     """
     The EfficientCVaR class allows for optimization along the mean-CVaR frontier, using the
@@ -246,8 +252,10 @@ class EfficientCVaR(EfficientFrontier):
 
     def portfolio_performance(self, verbose=False):
         """
-        After optimising, calculate (and optionally print) the performance of the optimal
-        portfolio, specifically: expected return, CVaR
+        Calculate the expected return and CVaR of the optimised portfolio.
+
+        The reported CVaR is computed from the portfolio weights and historical
+        returns, even when the risk constraint is slack.
 
         Parameters
         ----------
@@ -268,10 +276,9 @@ class EfficientCVaR(EfficientFrontier):
             self.weights, self.expected_returns, negative=False
         )
 
-        cvar = self._alpha + 1.0 / (len(self.returns) * (1 - self._beta)) * cp.sum(
-            self._u
-        )
-        cvar_val = cvar.value
+        # With a slack risk constraint, the solver can overestimate CVaR.
+        losses = -(self.returns.to_numpy(dtype=float) @ self.weights)
+        cvar_val = _expected_shortfall(losses, self._beta)
 
         if verbose:
             print("Expected annual return: {:.1f}%".format(100 * mu))
