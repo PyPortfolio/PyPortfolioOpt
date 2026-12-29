@@ -9,8 +9,7 @@ import cvxpy as cp
 import numpy as np
 
 from .. import objective_functions
-from .efficient_cvar import _expected_shortfall
-from .efficient_frontier import EfficientFrontier
+from .efficient_frontier import EfficientFrontier, _expected_shortfall
 
 
 class EfficientCDaR(EfficientFrontier):

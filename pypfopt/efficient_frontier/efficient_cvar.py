@@ -9,13 +9,7 @@ import cvxpy as cp
 import numpy as np
 
 from .. import objective_functions
-from .efficient_frontier import EfficientFrontier
-
-
-def _expected_shortfall(losses, beta):
-    """Average the worst (1 - beta) fraction of losses, weighting ties at the cutoff."""
-    threshold = np.quantile(losses, beta, method="inverted_cdf")
-    return threshold + np.maximum(losses - threshold, 0).mean() / (1 - beta)
+from .efficient_frontier import EfficientFrontier, _expected_shortfall
 
 
 class EfficientCVaR(EfficientFrontier):
