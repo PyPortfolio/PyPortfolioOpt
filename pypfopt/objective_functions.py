@@ -253,7 +253,7 @@ def ex_post_tracking_error(w, historic_returns, benchmark_returns):
     historic_returns : np.ndarray
         historic asset returns
     benchmark_returns : pd.Series or np.ndarray
-        historic benchmark returns
+        one benchmark return per observation, as a vector, row or column
 
     Returns
     -------
@@ -262,8 +262,12 @@ def ex_post_tracking_error(w, historic_returns, benchmark_returns):
     """
     if not isinstance(historic_returns, np.ndarray):
         historic_returns = np.array(historic_returns)
-    if not isinstance(benchmark_returns, np.ndarray):
-        benchmark_returns = np.array(benchmark_returns)
+    benchmark_returns = np.asarray(benchmark_returns)
+    n_obs = historic_returns.shape[0]
+    if benchmark_returns.shape not in ((n_obs,), (n_obs, 1), (1, n_obs)):
+        raise ValueError("benchmark_returns must have one return per observation")
+    # Avoid broadcasting a column against the portfolio vector across dates.
+    benchmark_returns = benchmark_returns.reshape(-1)
 
     x_i = w @ historic_returns.T - benchmark_returns
     mean = cp.sum(x_i) / len(benchmark_returns)

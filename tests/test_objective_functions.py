@@ -1,5 +1,7 @@
+import cvxpy as cp
 import numpy as np
 import pandas as pd
+import pytest
 
 from pypfopt import objective_functions
 from pypfopt.expected_returns import mean_historical_return, returns_from_prices
@@ -133,3 +135,28 @@ def test_ex_post_tracking_error():
         te = objective_functions.ex_post_tracking_error(w, rets, bm_rets_new)
         assert te > prev_te
         prev_te = te
+
+
+@pytest.mark.parametrize("shape", [(8, 1), (1, 8)])
+def test_ex_post_tracking_error_benchmark_vector(shape):
+    returns = returns_from_prices(get_data()).dropna().iloc[:8, :2].to_numpy()
+    weights = np.array([0.25, 0.75])
+    benchmark = (returns @ weights).reshape(shape)
+
+    other = np.array([0.5, 0.5])
+    active = returns @ (other - weights)
+    error = objective_functions.ex_post_tracking_error(other, returns, benchmark)
+    np.testing.assert_allclose(error, np.sum((active - active.mean()) ** 2))
+
+    w = cp.Variable(2)
+    objective = objective_functions.ex_post_tracking_error(w, returns, benchmark)
+    w.value = weights
+    np.testing.assert_allclose(objective.value, 0, atol=1e-15)
+
+
+@pytest.mark.parametrize("shape", [(1,), (4, 2)])
+def test_ex_post_tracking_error_invalid_benchmark(shape):
+    with pytest.raises(ValueError, match="benchmark_returns"):
+        objective_functions.ex_post_tracking_error(
+            np.array([0.5, 0.5]), np.ones((8, 2)), np.zeros(shape)
+        )
