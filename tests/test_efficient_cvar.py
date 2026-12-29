@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 import numpy as np
 import pytest
 from skbase.utils.dependencies import _check_soft_dependencies
@@ -291,6 +293,18 @@ def test_efficient_risk():
     )
 
 
+@pytest.mark.parametrize("number", [float, Decimal])
+def test_efficient_risk_slack_target(number):
+    returns = np.array(
+        [[number(r), number(0)] for r in (-0.06, -0.03, 0.12, -0.03, 0.01, 0.03)]
+    )
+    cv = EfficientCVaR([0.10, 0.05], returns, beta=0.75)
+    cv.efficient_risk(0.30)
+
+    # The 1.5-observation tail includes a 6% loss and half of a 3% loss (tied).
+    np.testing.assert_allclose(cv.portfolio_performance(), (0.10, 0.05), atol=1e-6)
+
+
 def test_efficient_risk_low_risk():
     cv = setup_efficient_cvar()
     cv.min_cvar()
@@ -337,7 +351,7 @@ def test_efficient_risk_L2_reg():
     np.testing.assert_array_less(np.zeros(len(weights)), cv.weights + 1e-4)
     np.testing.assert_allclose(
         cv.portfolio_performance(),
-        (0.2889961577134966, 0.029393474756427136),
+        (0.2889961577134966, 0.02912229356009243),
         rtol=1e-4,
         atol=1e-4,
     )

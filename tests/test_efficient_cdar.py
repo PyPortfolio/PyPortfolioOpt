@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 import numpy as np
 import pytest
 from skbase.utils.dependencies import _check_soft_dependencies
@@ -285,6 +287,18 @@ def test_efficient_risk():
         rtol=1e-4,
         atol=1e-4,
     )
+
+
+@pytest.mark.parametrize("number", [float, Decimal])
+def test_efficient_risk_slack_target(number):
+    returns = np.array(
+        [[number(r), number(0)] for r in (-0.06, -0.03, 0.12, -0.03, 0.01, 0.03)]
+    )
+    cd = EfficientCDaR([0.10, 0.05], returns, beta=0.75)
+    cd.efficient_risk(0.30)
+
+    # From the initial peak of zero, the worst drawdowns are 9% and 6%.
+    np.testing.assert_allclose(cd.portfolio_performance(), (0.10, 0.08), atol=1e-6)
 
 
 def test_efficient_risk_low_risk():

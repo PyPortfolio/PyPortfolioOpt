@@ -14,6 +14,12 @@ from pypfopt.base import BaseConvexOptimizer, portfolio_performance
 from .. import exceptions, objective_functions
 
 
+def _expected_shortfall(losses, beta):
+    """Average the worst (1 - beta) fraction of losses, weighting ties at the cutoff."""
+    threshold = np.quantile(losses, beta, method="inverted_cdf")
+    return threshold + np.maximum(losses - threshold, 0).mean() / (1 - beta)
+
+
 class EfficientFrontier(BaseConvexOptimizer):
     """
     An EfficientFrontier object (inheriting from BaseConvexOptimizer) contains multiple
