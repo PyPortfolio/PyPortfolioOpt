@@ -523,6 +523,11 @@ class BaseConvexOptimizer(BaseOptimizer):
         initial_guess : np.ndarray
             the initial guess for the weights, shape (n,) or (n, 1)
 
+        Raises
+        ------
+        OptimizationError
+            if the SciPy solver reports a failure.
+
         Returns
         -------
         OrderedDict
@@ -554,7 +559,9 @@ class BaseConvexOptimizer(BaseOptimizer):
             bounds=bounds,
             constraints=final_constraints,
         )
-        self.weights = result["x"]
+        if not result.success:
+            raise OptimizationError(f"Solver status: {result.message}")
+        self.weights = result.x
         return self._make_output_weights()
 
 
