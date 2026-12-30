@@ -17,6 +17,10 @@ class OptimizationError(Exception):
         )
         super().__init__(default_message, *args, **kwargs)
 
+    def __reduce__(self):
+        """Omit the default message that __init__ adds on reconstruction."""
+        return type(self), self.args[1:], self.__dict__
+
 
 class InstantiationError(Exception):
     """
