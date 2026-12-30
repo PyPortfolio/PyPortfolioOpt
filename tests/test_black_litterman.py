@@ -376,8 +376,9 @@ def test_market_prior_preserves_positional_and_labelled_caps(tickers):
     caps = np.array([300, 100])
     expected = 2 * (0.75 * S.iloc[:, 0] + 0.25 * S.iloc[:, 1]) + 0.02
 
-    prior = market_implied_prior_returns(caps, 2, S, risk_free_rate=0.02)
-    pd.testing.assert_series_equal(prior, expected)
+    for positional in (caps, [300, 100], (300, 100)):
+        prior = market_implied_prior_returns(positional, 2, S, risk_free_rate=0.02)
+        pd.testing.assert_series_equal(prior, expected)
 
     labelled = pd.Series(caps, index=tickers).iloc[::-1]
     prior = market_implied_prior_returns(labelled, 2, S, risk_free_rate=0.02)
