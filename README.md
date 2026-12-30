@@ -164,7 +164,7 @@ Funds remaining: $17.46
 
 _Disclaimer: nothing about this project constitues investment advice,
 and the author bears no responsibiltiy for your subsequent investment decisions.
-Please refer to the [license](https://github.com/PyPortfolio/PyPortfolioOpt/blob/main/LICENSE.txt) for more information._
+Please refer to the [license](https://github.com/PyPortfolio/PyPortfolioOpt/blob/main/LICENSE) for more information._
 
 ## An overview of classical portfolio optimization methods
 
