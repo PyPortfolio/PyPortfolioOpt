@@ -34,11 +34,8 @@ install-uv: ## ensure uv (and uvx) are installed locally
 	fi
 
 install: install-uv ## install
-	@printf "${BLUE}[INFO] Creating virtual environment...${RESET}\n"
-	# Create the virtual environment
-	@./bin/uv venv --python 3.12 || { printf "${RED}[ERROR] Failed to create virtual environment${RESET}\n"; exit 1; }
 	@printf "${BLUE}[INFO] Installing dependencies${RESET}\n"
-	@./bin/uv sync --all-extras --frozen || { printf "${RED}[ERROR] Failed to install dependencies${RESET}\n"; exit 1; }
+	@./bin/uv sync --python 3.12 --all-extras || { printf "${RED}[ERROR] Failed to install dependencies${RESET}\n"; exit 1; }
 
 
 ##@ Development and Testing
