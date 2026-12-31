@@ -369,6 +369,36 @@ def test_market_implied_prior():
     np.testing.assert_array_almost_equal(bl.pi, pi.values.reshape(-1, 1))
 
 
+@pytest.mark.parametrize("tickers", [["AAPL", "GOOG"], [1, 0]])
+def test_market_prior_preserves_positional_and_labelled_caps(tickers):
+    S = risk_models.sample_cov(get_data()[["AAPL", "GOOG"]])
+    S.index = S.columns = tickers
+    caps = np.array([300, 100])
+    expected = 2 * (0.75 * S.iloc[:, 0] + 0.25 * S.iloc[:, 1]) + 0.02
+
+    for positional in (caps, [300, 100], (300, 100), pd.array(caps)):
+        prior = market_implied_prior_returns(positional, 2, S, risk_free_rate=0.02)
+        pd.testing.assert_series_equal(prior, expected)
+
+    labelled = pd.Series(caps, index=tickers).iloc[::-1]
+    prior = market_implied_prior_returns(labelled, 2, S, risk_free_rate=0.02)
+    pd.testing.assert_series_equal(prior, expected)
+
+
+def test_bl_market_prior_with_numpy_inputs():
+    S = np.array([[0.04, 0.01], [0.01, 0.09]])
+    with pytest.warns(RuntimeWarning, match="market cap index"):
+        bl = BlackLittermanModel(
+            S,
+            pi="market",
+            market_caps=np.array([300, 100]),
+            absolute_views={0: 0.1},
+            risk_aversion=2,
+            risk_free_rate=0.02,
+        )
+    np.testing.assert_allclose(bl.pi, [[0.085], [0.08]])
+
+
 def test_bl_market_prior():
     df = get_data()
     S = risk_models.sample_cov(df)

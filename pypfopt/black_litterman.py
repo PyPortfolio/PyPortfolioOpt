@@ -7,6 +7,7 @@ views. In addition, two utility functions are defined, which calculate:
 - market-implied risk-aversion parameter
 """
 
+from collections.abc import Mapping
 import sys
 import warnings
 
@@ -30,12 +31,15 @@ def market_implied_prior_returns(
 
     Parameters
     ----------
-    market_caps : {ticker: cap} dict or pd.Series
-        market capitalisations of all assets
+    market_caps : {ticker: cap} dict, pd.Series, np.ndarray or sequence
+        Market capitalisations of all assets. With a covariance DataFrame,
+        dicts and Series are aligned by ticker. A one-dimensional sequence
+        must follow the covariance column order.
     risk_aversion : positive float
         risk aversion parameter
-    cov_matrix : pd.DataFrame
-        covariance matrix of asset returns
+    cov_matrix : pd.DataFrame or np.ndarray
+        Covariance matrix of asset returns. For an array, all market
+        caps must be in the same asset order.
     risk_free_rate : float, optional
         risk-free rate of borrowing/lending, defaults to 0.0.
         You should use the appropriate time period, corresponding
@@ -43,8 +47,8 @@ def market_implied_prior_returns(
 
     Returns
     -------
-    pd.Series
-        prior estimate of returns as implied by the market caps
+    pd.Series or np.ndarray
+        Prior estimate of returns, labelled when cov_matrix is a DataFrame.
     """
     if not isinstance(cov_matrix, pd.DataFrame):
         warnings.warn(
@@ -53,6 +57,8 @@ def market_implied_prior_returns(
         )
     mcaps = pd.Series(market_caps)
     mkt_weights = mcaps / mcaps.sum()
+    if not isinstance(market_caps, (Mapping, pd.Series)):
+        mkt_weights = mkt_weights.to_numpy()
     # Pi is excess returns so must add risk_free_rate to get return.
     return risk_aversion * cov_matrix.dot(mkt_weights) + risk_free_rate
 
@@ -290,7 +296,7 @@ class BlackLittermanModel(BaseOptimizer):
             market_prior = market_implied_prior_returns(
                 market_caps, self.risk_aversion, self._raw_cov_matrix, risk_free_rate
             )
-            self.pi = market_prior.values.reshape(-1, 1)
+            self.pi = np.asarray(market_prior).reshape(-1, 1)
         elif pi == "equal":
             self.pi = np.ones((self.n_assets, 1)) / self.n_assets
         else:
