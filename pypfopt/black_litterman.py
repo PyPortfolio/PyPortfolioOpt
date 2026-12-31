@@ -7,6 +7,7 @@ views. In addition, two utility functions are defined, which calculate:
 - market-implied risk-aversion parameter
 """
 
+from collections.abc import Mapping
 import sys
 import warnings
 
@@ -30,7 +31,7 @@ def market_implied_prior_returns(
 
     Parameters
     ----------
-    market_caps : {ticker: cap} dict, pd.Series, np.ndarray, list or tuple
+    market_caps : {ticker: cap} dict, pd.Series, np.ndarray or sequence
         Market capitalisations of all assets. With a covariance DataFrame,
         dicts and Series are aligned by ticker. A one-dimensional sequence
         must follow the covariance column order.
@@ -56,7 +57,7 @@ def market_implied_prior_returns(
         )
     mcaps = pd.Series(market_caps)
     mkt_weights = mcaps / mcaps.sum()
-    if isinstance(market_caps, (np.ndarray, list, tuple)):
+    if not isinstance(market_caps, (Mapping, pd.Series)):
         mkt_weights = mkt_weights.to_numpy()
     # Pi is excess returns so must add risk_free_rate to get return.
     return risk_aversion * cov_matrix.dot(mkt_weights) + risk_free_rate
