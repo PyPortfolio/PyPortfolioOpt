@@ -485,6 +485,7 @@ class BaseConvexOptimizer(BaseOptimizer):
         constraints=None,
         solver="SLSQP",
         initial_guess=None,
+        solver_options=None,
     ):
         """
         Optimize some objective function using the scipy backend. This can
@@ -522,6 +523,14 @@ class BaseConvexOptimizer(BaseOptimizer):
             User beware: different optimizers require different inputs.
         initial_guess : np.ndarray
             the initial guess for the weights, shape (n,) or (n, 1)
+        solver_options : dict, optional
+            options forwarded to ``scipy.optimize.minimize``, e.g.
+            ``{"maxiter": 5000}``. For SLSQP, ``maxiter`` defaults to 1000.
+
+        Raises
+        ------
+        OptimizationError
+            if the SciPy solver reports a failure.
 
         Returns
         -------
@@ -546,6 +555,10 @@ class BaseConvexOptimizer(BaseOptimizer):
         if constraints is not None:
             final_constraints += constraints
 
+        # SciPy stops SLSQP after 100 iterations, too few for larger portfolios
+        options = {"maxiter": 1000} if str(solver).upper() == "SLSQP" else {}
+        options.update(solver_options or {})
+
         result = sco.minimize(
             custom_objective,
             x0=initial_guess,
@@ -553,8 +566,11 @@ class BaseConvexOptimizer(BaseOptimizer):
             method=solver,
             bounds=bounds,
             constraints=final_constraints,
+            options=options,
         )
-        self.weights = result["x"]
+        if not result.success:
+            raise OptimizationError(f"Solver status: {result.message}")
+        self.weights = result.x
         return self._make_output_weights()
 
 
