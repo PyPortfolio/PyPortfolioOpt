@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -364,3 +366,140 @@ def test_risk_matrix_not_implemented():
     df = get_data()
     with pytest.raises(NotImplementedError):
         risk_models.risk_matrix(df, method="fancy_new!")
+
+
+def test_ledoit_wolf_constant_correlation_with_zero_variance_asset():
+    df = get_data()
+    prices = df[["AAPL", "GE", "AMD", "WMT", "JPM"]].assign(CASH=100.0)
+    risky = prices.drop(columns="CASH")
+
+    cs_risky = risk_models.CovarianceShrinkage(risky)
+    expected = cs_risky.ledoit_wolf(shrinkage_target="constant_correlation")
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        cs = risk_models.CovarianceShrinkage(prices)
+        shrunk = cs.ledoit_wolf(shrinkage_target="constant_correlation")
+        via_matrix = risk_models.risk_matrix(
+            prices, method="ledoit_wolf_constant_correlation"
+        )
+
+    assert shrunk.notnull().all().all()
+    assert risk_models._is_positive_semidefinite(shrunk)
+    assert 0 < cs.delta < 1
+    assert np.isclose(cs.delta, cs_risky.delta)
+    pd.testing.assert_frame_equal(shrunk, via_matrix)
+    pd.testing.assert_frame_equal(shrunk.loc[risky.columns, risky.columns], expected)
+    assert (shrunk.loc["CASH", :] == 0.0).all()
+    assert (shrunk.loc[:, "CASH"] == 0.0).all()
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "all_constant",
+        "single_risky",
+        "single_risky_two_cash",
+        "two_risky_one_cash",
+        "two_risky_zero_gamma",
+    ],
+)
+def test_ledoit_wolf_constant_correlation_degenerate_targets(case):
+    rng = np.random.default_rng(9)
+    if case == "all_constant":
+        prices = pd.DataFrame({"C1": [100.0] * 50, "C2": [50.0] * 50, "C3": [1.0] * 50})
+        returns_data = False
+    elif case == "single_risky":
+        prices = get_data()[["AAPL"]]
+        returns_data = False
+    elif case == "single_risky_two_cash":
+        prices = get_data()[["AAPL"]].assign(CASH1=100.0, CASH2=1.0)
+        returns_data = False
+    elif case == "two_risky_one_cash":
+        prices = get_data()[["AAPL", "JPM"]].assign(CASH=100.0)
+        returns_data = False
+    else:
+        prices = pd.DataFrame(
+            rng.normal(0.0005, 0.02, size=(100, 2)), columns=["A", "B"]
+        )
+        returns_data = True
+
+    expected = risk_models.sample_cov(prices, returns_data=returns_data)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        cs = risk_models.CovarianceShrinkage(prices, returns_data=returns_data)
+        shrunk = cs.ledoit_wolf(shrinkage_target="constant_correlation")
+
+    assert shrunk.notnull().all().all()
+    assert risk_models._is_positive_semidefinite(shrunk)
+    assert cs.delta == 0.0
+    pd.testing.assert_frame_equal(shrunk, expected)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "all_constant",
+        "cancelling_pair",
+        "single_risky",
+        "single_risky_two_cash",
+    ],
+)
+def test_ledoit_wolf_single_factor_degenerate_cases(case):
+    rng = np.random.default_rng(42)
+    if case == "all_constant":
+        prices = pd.DataFrame({"C1": [100.0] * 50, "C2": [50.0] * 50, "C3": [1.0] * 50})
+        returns_data = False
+    elif case == "cancelling_pair":
+        a = rng.normal(0.0005, 0.02, size=100)
+        prices = pd.DataFrame({"A": a, "B": -a})
+        returns_data = True
+    elif case == "single_risky":
+        prices = get_data()[["AAPL"]]
+        returns_data = False
+    else:
+        prices = get_data()[["AAPL"]].assign(CASH1=100.0, CASH2=1.0)
+        returns_data = False
+
+    returns = prices if returns_data else expected_returns.returns_from_prices(prices)
+    expected = returns.cov(ddof=0) * 252
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        cs = risk_models.CovarianceShrinkage(prices, returns_data=returns_data)
+        shrunk = cs.ledoit_wolf(shrinkage_target="single_factor")
+
+    assert shrunk.notnull().all().all()
+    assert risk_models._is_positive_semidefinite(shrunk)
+    assert cs.delta == 0.0
+    pd.testing.assert_frame_equal(shrunk, expected, atol=1e-12, rtol=1e-12)
+
+
+def test_constant_correlation_ignores_dates_with_only_cash():
+    returns = get_data()[["AAPL", "GE", "AMD", "WMT"]].pct_change(fill_method=None)
+    returns = returns.dropna().iloc[:60]
+    returns.iloc[:5] = np.nan
+    risky = risk_models.CovarianceShrinkage(returns, returns_data=True)
+    with_cash = risk_models.CovarianceShrinkage(
+        returns.assign(CASH=0.0), returns_data=True
+    )
+    expected = risky.ledoit_wolf("constant_correlation")
+    actual = with_cash.ledoit_wolf("constant_correlation")
+    pd.testing.assert_frame_equal(
+        actual.loc[returns.columns, returns.columns], expected
+    )
+    assert with_cash.delta == pytest.approx(risky.delta)
+
+
+@pytest.mark.parametrize("case", ["missing", "single", "no_overlap"])
+def test_constant_correlation_requires_finite_sample_covariance(case):
+    returns = pd.DataFrame({"a": [0.1, 0.2, 0.3, 0.4], "b": [0.2, 0.1, 0.4, 0.3]})
+    if case == "no_overlap":
+        returns.loc[:1, "a"] = np.nan
+        returns.loc[2:, "b"] = np.nan
+    else:
+        returns["cash"] = np.nan
+        if case == "single":
+            returns.loc[0, "cash"] = 0.0
+    estimator = risk_models.CovarianceShrinkage(returns, returns_data=True)
+    with pytest.raises(ValueError, match="sample covariance"):
+        estimator.ledoit_wolf("constant_correlation")
