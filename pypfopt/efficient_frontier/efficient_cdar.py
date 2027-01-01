@@ -91,7 +91,7 @@ class EfficientCDaR(EfficientFrontier):
             solver_options=solver_options,
         )
 
-        self.returns = self._validate_returns(returns)
+        self.returns = self._aligned_returns(returns, expected_returns)
         self._beta = self._validate_beta(beta)
         self._alpha = cp.Variable()
         self._u = cp.Variable(len(self.returns) + 1)
