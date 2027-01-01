@@ -48,7 +48,19 @@ def _is_positive_semidefinite(matrix):
     """
     try:
         # Significantly more efficient than checking eigenvalues (stackoverflow.com/questions/16266720)
-        np.linalg.cholesky(matrix + 1e-16 * np.eye(len(matrix)))
+        # A fixed diagonal shift can hide a negative eigenvalue at small
+        # scales or round away entirely for large, collinear assets.
+        values = np.asarray(matrix, dtype=float)
+        scale = np.max(np.abs(values), initial=0.0)
+        if scale == 0:
+            return True
+        if np.isfinite(scale):
+            values = values / scale
+            shift = len(values) * np.finfo(float).eps
+        else:
+            # Keep the existing behavior for incomplete covariance estimates.
+            shift = 1e-16
+        np.linalg.cholesky(values + shift * np.eye(len(values)))
         return True
     except np.linalg.LinAlgError:
         return False
