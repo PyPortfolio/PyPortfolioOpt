@@ -565,11 +565,15 @@ class CovarianceShrinkage:
         betas = sample[0:n, n].reshape(n, 1)
         varmkt = sample[n, n]
         sample = sample[:n, :n]
+        if varmkt == 0:
+            return sample.copy(), 0.0
         F = np.dot(betas, betas.T) / varmkt
         F[np.eye(n) == 1] = np.diag(sample)
 
         # compute shrinkage parameters
         c = np.linalg.norm(sample - F, "fro") ** 2
+        if c == 0:
+            return sample, 0.0
         y = Xm**2
         p = 1 / t * np.sum(np.dot(y.T, y)) - np.sum(sample**2)
 
@@ -610,10 +614,18 @@ class CovarianceShrinkage:
         np.ndarray, float
             shrunk sample covariance matrix, shrinkage constant
         """
-        X = np.nan_to_num(self.X.values)
-        t, n = np.shape(X)
+        if not np.isfinite(self.S).all():
+            raise ValueError("Constant correlation requires a finite sample covariance")
 
-        S = self.S  # sample cov matrix
+        # A constant asset has no correlation. Fit on the varying assets only.
+        varying = np.diag(self.S) > 0
+        if varying.sum() < 3:
+            # With at most one pair the target equals the sample covariance.
+            return self.S.copy(), 0.0
+
+        S = self.S[np.ix_(varying, varying)]
+        X = np.nan_to_num(self.X.iloc[:, varying].dropna(how="all").values)
+        t, n = X.shape
 
         # Constant correlation target
         var = np.diag(S).reshape(-1, 1)
@@ -645,13 +657,16 @@ class CovarianceShrinkage:
 
         # Estimate gamma
         gamma_hat = np.linalg.norm(S - F, "fro") ** 2
+        if gamma_hat == 0:
+            return self.S.copy(), 0.0
 
         # Compute shrinkage constant
         kappa_hat = (pi_hat - rho_hat) / gamma_hat
         delta = max(0.0, min(1.0, kappa_hat / t))
 
         # Compute shrunk covariance matrix
-        shrunk_cov = delta * F + (1 - delta) * S
+        shrunk_cov = self.S.copy()
+        shrunk_cov[np.ix_(varying, varying)] = delta * F + (1 - delta) * S
         return shrunk_cov, delta
 
     def oracle_approximating(self):
