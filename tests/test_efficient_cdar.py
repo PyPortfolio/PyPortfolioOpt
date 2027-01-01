@@ -452,3 +452,52 @@ def test_parametrization():
     cd = setup_efficient_cdar()
     cd.efficient_return(0.08)
     cd.efficient_return(0.07)
+
+
+def _exact_expected_shortfall(values, beta):
+    sorted_values = np.sort(np.asarray(values, dtype=float))[::-1]
+    tail_size = len(sorted_values) * (1 - beta)
+    whole_observations = int(np.floor(tail_size))
+    fractional_observation = tail_size - whole_observations
+    tail_sum = np.sum(sorted_values[:whole_observations])
+    if fractional_observation > 0:
+        tail_sum += fractional_observation * sorted_values[whole_observations]
+    return tail_sum / tail_size
+
+
+@pytest.mark.parametrize("target_cdar", [0.08, 0.50])
+def test_portfolio_performance_reports_exact_cdar(target_cdar):
+    # Regression test for #512 (same issue as EfficientCVaR): with a
+    # non-binding (slack) target, the auxiliary variables in
+    # efficient_risk() are not minimised, so reading CDaR from them
+    # overstates the risk of the returned weights. The binding case (0.08)
+    # must still report (approximately) the target.
+    mu, historical_rets = setup_efficient_cdar(data_only=True)
+    cd = EfficientCDaR(mu, historical_rets)
+    cd.efficient_risk(target_cdar)
+
+    portfolio_rets = cd.returns.values @ cd.weights
+    cumulative_rets = np.concatenate(([0.0], np.cumsum(portfolio_rets)))
+    drawdowns = np.maximum.accumulate(cumulative_rets)[1:] - cumulative_rets[1:]
+    expected_cdar = _exact_expected_shortfall(drawdowns, cd._beta)
+
+    reported_cdar = cd.portfolio_performance()[1]
+    np.testing.assert_allclose(reported_cdar, expected_cdar, rtol=1e-10, atol=1e-12)
+    assert reported_cdar <= target_cdar + 1e-6
+    if target_cdar == 0.08:
+        np.testing.assert_allclose(reported_cdar, target_cdar, atol=1e-4)
+    else:
+        assert reported_cdar < 0.3
+
+
+def test_portfolio_performance_cdar_fractional_tail_and_initial_peak():
+    # Cumulative returns including the initial zero are
+    # 0, -0.10, -0.05, -0.07, -0.06, so drawdowns from the starting value
+    # are 0.10, 0.05, 0.07, 0.06. Four observations at beta=0.6 gives a
+    # tail of 1.6 observations, so the exact CDaR is
+    # (0.10 + 0.6 * 0.07) / 1.6 = 0.08875, even under a slack cap.
+    returns = np.array([[-0.10], [0.05], [-0.02], [0.01]])
+    cd = EfficientCDaR([0.1], returns, beta=0.6)
+    cd.efficient_risk(0.50)
+    np.testing.assert_allclose(cd.weights, [1.0], atol=1e-6)
+    np.testing.assert_allclose(cd.portfolio_performance(), (0.1, 0.08875), atol=1e-8)

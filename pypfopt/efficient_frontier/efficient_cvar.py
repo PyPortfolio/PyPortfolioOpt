@@ -12,6 +12,27 @@ from .. import objective_functions
 from .efficient_frontier import EfficientFrontier
 
 
+def _expected_shortfall(values, beta):
+    """
+    Exact empirical expected shortfall of ``values`` at confidence ``beta``.
+
+    This is the mean of the worst ``(1 - beta)`` fraction of the values.
+    When that fraction does not correspond to a whole number of observations,
+    the next-worst observation is included with the appropriate fractional
+    weight, matching the Rockafellar-Uryasev formulation used in the
+    optimisation problems.
+    """
+    sorted_values = np.sort(np.asarray(values, dtype=float))[::-1]
+    tail_size = len(sorted_values) * (1 - beta)
+    whole_observations = int(np.floor(tail_size))
+    fractional_observation = tail_size - whole_observations
+
+    tail_sum = np.sum(sorted_values[:whole_observations])
+    if fractional_observation > 0:
+        tail_sum += fractional_observation * sorted_values[whole_observations]
+    return tail_sum / tail_size
+
+
 class EfficientCVaR(EfficientFrontier):
     """
     The EfficientCVaR class allows for optimization along the mean-CVaR frontier, using the
@@ -268,10 +289,13 @@ class EfficientCVaR(EfficientFrontier):
             self.weights, self.expected_returns, negative=False
         )
 
-        cvar = self._alpha + 1.0 / (len(self.returns) * (1 - self._beta)) * cp.sum(
-            self._u
-        )
-        cvar_val = cvar.value
+        # Calculate CVaR directly from the final weights rather than from
+        # the auxiliary variables. In efficient_risk() those variables are
+        # only constrained to lie below the target, so when the target is
+        # not binding they need not take their smallest feasible values and
+        # would overstate the CVaR of the returned portfolio.
+        portfolio_returns = self.returns.values @ self.weights
+        cvar_val = float(_expected_shortfall(-portfolio_returns, self._beta))
 
         if verbose:
             print("Expected annual return: {:.1f}%".format(100 * mu))
