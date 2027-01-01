@@ -53,6 +53,40 @@ def test_is_positive_semidefinite():
     assert risk_models._is_positive_semidefinite(a)
 
 
+@pytest.mark.parametrize("scale", [1e-18, 1.0, 1e4])
+def test_semidefinite_check_is_scale_invariant(scale):
+    assert risk_models._is_positive_semidefinite(scale * np.ones((2, 2)))
+    assert risk_models._is_positive_semidefinite(np.zeros((2, 2)))
+    indefinite = scale * np.array([[1.0, 1.05], [1.05, 1.0]])
+    assert not risk_models._is_positive_semidefinite(indefinite)
+
+
+@pytest.mark.parametrize("fix_method", ["spectral", "diag"])
+def test_repair_small_indefinite_covariance(fix_method):
+    matrix = pd.DataFrame(
+        1e-18 * np.array([[1.0, 2.0], [2.0, 1.0]]),
+        index=["A", "B"],
+        columns=["A", "B"],
+    )
+    with pytest.warns(UserWarning, match="Amending eigenvalues"):
+        fixed = risk_models.fix_nonpositive_semidefinite(matrix, fix_method=fix_method)
+    pd.testing.assert_index_equal(fixed.columns, matrix.columns)
+    pd.testing.assert_index_equal(fixed.index, matrix.index)
+    scale = np.max(np.abs(fixed.to_numpy()))
+    assert np.linalg.eigvalsh(fixed).min() >= -len(matrix) * np.finfo(float).eps * scale
+
+
+def test_sample_cov_missing_observations_remain_missing():
+    incomplete = pd.DataFrame(
+        {"A": [0.1, 0.2, np.nan, np.nan], "B": [np.nan, np.nan, 0.2, 0.1]}
+    )
+    result = risk_models.sample_cov(incomplete, returns_data=True)
+    assert np.isnan(result.loc["A", "B"])
+    assert result.loc["A", "A"] > 0
+    missing = pd.DataFrame({"A": [np.nan, np.nan]})
+    assert np.isnan(risk_models.sample_cov(missing, returns_data=True).iloc[0, 0])
+
+
 def test_sample_cov_real_data():
     df = get_data()
     S = risk_models.sample_cov(df)
