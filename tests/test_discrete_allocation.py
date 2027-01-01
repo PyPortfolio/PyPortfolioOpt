@@ -454,3 +454,61 @@ def test_allocation_errors():
     latest_prices.iloc[0] = np.nan
     with pytest.raises(TypeError):
         DiscreteAllocation(w, latest_prices)
+
+
+def test_greedy_portfolio_more_than_ten_unaffordable_assets():
+    weights = {f"A{i}": 0.08 for i in range(10)}
+    weights["B0"] = 0.075
+    weights["B1"] = 0.075
+    weights["C0"] = 0.05
+    prices = pd.Series(
+        {f"A{i}": 1500.0 for i in range(10)} | {"B0": 200.0, "B1": 180.0, "C0": 50.0}
+    )
+
+    da = DiscreteAllocation(weights, prices, total_portfolio_value=1500.0)
+    allocation, leftover = da.greedy_portfolio()
+
+    spent = sum(shares * prices[ticker] for ticker, shares in allocation.items())
+    assert spent + leftover == pytest.approx(1500.0)
+    assert allocation == {"B0": 1, "B1": 1, "C0": 1}
+    assert leftover == pytest.approx(1070.0)
+    for ticker, weight in weights.items():
+        if prices[ticker] <= leftover:
+            current_weight = allocation.get(ticker, 0) * prices[ticker] / spent
+            assert current_weight >= weight
+
+
+def test_greedy_portfolio_all_zero_weights(recwarn):
+    weights = {"A": 0.0, "B": 0.0}
+    prices = pd.Series({"A": 100.0, "B": 100.0})
+
+    da = DiscreteAllocation(weights, prices, total_portfolio_value=1000.0)
+    allocation, leftover = da.greedy_portfolio()
+
+    assert allocation == {}
+    assert leftover == pytest.approx(1000.0)
+    assert not [w for w in recwarn if issubclass(w.category, RuntimeWarning)]
+
+
+def test_greedy_portfolio_zero_weight_not_bought_when_others_unaffordable(recwarn):
+    weights = {"A": 0.0, "B": 0.5, "C": 0.5}
+    prices = pd.Series({"A": 100.0, "B": 200.0, "C": 200.0})
+
+    da = DiscreteAllocation(weights, prices, total_portfolio_value=150.0)
+    allocation, leftover = da.greedy_portfolio()
+
+    assert allocation == {}
+    assert leftover == pytest.approx(150.0)
+    assert not [w for w in recwarn if issubclass(w.category, RuntimeWarning)]
+
+
+def test_greedy_portfolio_zero_first_round_no_nan_warning(recwarn):
+    weights = {"A": 0.6, "B": 0.4}
+    prices = pd.Series({"A": 200.0, "B": 100.0})
+
+    da = DiscreteAllocation(weights, prices, total_portfolio_value=150.0)
+    allocation, leftover = da.greedy_portfolio()
+
+    assert allocation == {"B": 1}
+    assert leftover == pytest.approx(50.0)
+    assert not [w for w in recwarn if issubclass(w.category, RuntimeWarning)]

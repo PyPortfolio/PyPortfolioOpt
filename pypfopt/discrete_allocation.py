@@ -236,43 +236,32 @@ class DiscreteAllocation:
             shares_bought.append(n_shares)
             buy_prices.append(price)
 
+        ideal_weights = np.array([i[1] for i in self.weights], dtype=float)
+        buy_prices_arr = np.array(buy_prices, dtype=float)
+        shares_arr = np.array(shares_bought, dtype=float)
+
         # Second round
         while available_funds > 0:
             # Calculate the equivalent continuous weights of the shares that
             # have already been bought
-            current_weights = np.array(buy_prices) * np.array(shares_bought)
-            current_weights /= current_weights.sum()
-            ideal_weights = np.array([i[1] for i in self.weights])
+            current_weights = buy_prices_arr * shares_arr
+            total_bought = current_weights.sum()
+            if total_bought > 0:
+                current_weights /= total_bought
             deficit = ideal_weights - current_weights
 
-            # Attempt to buy the asset whose current weights deviate the most
-            idx = np.argmax(deficit)
-            ticker, weight = self.weights[idx]
-            price = self.latest_prices[ticker]
+            # Attempt to buy the affordable asset whose current weights deviate the most
+            affordable = buy_prices_arr <= available_funds
+            candidate_deficit = np.where(affordable, deficit, -np.inf)
+            idx = int(np.argmax(candidate_deficit))
 
-            # If we can't afford this asset, search for the next highest deficit that we
-            # can purchase.
-            counter = 0
-            while price > available_funds:
-                deficit[idx] = 0  # we can no longer purchase the asset at idx
-                idx = np.argmax(deficit)  # find the next most deviant asset
-
-                # If either of these conditions is met, we break out of both while loops
-                # hence the repeated statement below
-                if deficit[idx] < 0 or counter == 10:
-                    break
-
-                ticker, weight = self.weights[idx]
-                price = self.latest_prices[ticker]
-                counter += 1
-
-            if deficit[idx] <= 0 or counter == 10:  # pragma: no cover
-                # Dirty solution to break out of both loops
+            if candidate_deficit[idx] <= 0:
                 break
 
             # Buy one share at a time
             shares_bought[idx] += 1
-            available_funds -= price
+            shares_arr[idx] += 1
+            available_funds -= buy_prices_arr[idx]
 
         self.allocation = self._remove_zero_positions(
             collections.OrderedDict(zip([i[0] for i in self.weights], shares_bought))
