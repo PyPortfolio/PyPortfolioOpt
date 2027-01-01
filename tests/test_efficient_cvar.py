@@ -335,9 +335,11 @@ def test_efficient_risk_L2_reg():
     assert set(weights.keys()) == set(cv.tickers)
     np.testing.assert_almost_equal(cv.weights.sum(), 1)
     np.testing.assert_array_less(np.zeros(len(weights)), cv.weights + 1e-4)
+    # The CVaR is the exact expected shortfall of the returned weights; it
+    # is below the 0.03 cap because the L2 objective makes the cap slack.
     np.testing.assert_allclose(
         cv.portfolio_performance(),
-        (0.2889961577134966, 0.029393474756427136),
+        (0.2889961577134966, 0.029122293560092435),
         rtol=1e-4,
         atol=1e-4,
     )
@@ -457,3 +459,47 @@ def test_parametrization():
     cv = setup_efficient_cvar()
     cv.efficient_return(0.25)
     cv.efficient_return(0.25)
+
+
+def _exact_expected_shortfall(values, beta):
+    sorted_values = np.sort(np.asarray(values, dtype=float))[::-1]
+    tail_size = len(sorted_values) * (1 - beta)
+    whole_observations = int(np.floor(tail_size))
+    fractional_observation = tail_size - whole_observations
+    tail_sum = np.sum(sorted_values[:whole_observations])
+    if fractional_observation > 0:
+        tail_sum += fractional_observation * sorted_values[whole_observations]
+    return tail_sum / tail_size
+
+
+@pytest.mark.parametrize("target_cvar", [0.02, 0.20])
+def test_portfolio_performance_reports_exact_cvar(target_cvar):
+    # Regression test for #512: with a non-binding (slack) target, the
+    # auxiliary variables in efficient_risk() are not minimised, so reading
+    # CVaR from them overstates the risk of the returned weights. The
+    # binding case (0.02) must still report (approximately) the target.
+    mu, historical_rets = setup_efficient_cvar(data_only=True)
+    cv = EfficientCVaR(mu, historical_rets)
+    cv.efficient_risk(target_cvar)
+
+    portfolio_rets = cv.returns.values @ cv.weights
+    expected_cvar = _exact_expected_shortfall(-portfolio_rets, cv._beta)
+
+    reported_cvar = cv.portfolio_performance()[1]
+    np.testing.assert_allclose(reported_cvar, expected_cvar, rtol=1e-10, atol=1e-12)
+    assert reported_cvar <= target_cvar + 1e-6
+    if target_cvar == 0.02:
+        np.testing.assert_allclose(reported_cvar, target_cvar, atol=1e-4)
+    else:
+        assert reported_cvar < 0.1
+
+
+def test_portfolio_performance_cvar_fractional_tail():
+    # Four observations at beta=0.6 gives a tail of 1.6 observations:
+    # losses sorted descending are 0.10, 0.02, -0.01, -0.05, so the exact
+    # CVaR is (0.10 + 0.6 * 0.02) / 1.6 = 0.07, even under a slack cap.
+    returns = np.array([[-0.10], [0.05], [-0.02], [0.01]])
+    cv = EfficientCVaR([0.1], returns, beta=0.6)
+    cv.efficient_risk(0.20)
+    np.testing.assert_allclose(cv.weights, [1.0], atol=1e-6)
+    np.testing.assert_allclose(cv.portfolio_performance(), (0.1, 0.07), atol=1e-8)

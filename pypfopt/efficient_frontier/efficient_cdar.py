@@ -9,6 +9,7 @@ import cvxpy as cp
 import numpy as np
 
 from .. import objective_functions
+from .efficient_cvar import _expected_shortfall
 from .efficient_frontier import EfficientFrontier
 
 
@@ -261,10 +262,20 @@ class EfficientCDaR(EfficientFrontier):
             self.weights, self.expected_returns, negative=False
         )
 
-        cdar = self._alpha + 1.0 / (len(self.returns) * (1 - self._beta)) * cp.sum(
-            self._z
+        # Calculate CDaR directly from the final weights rather than from
+        # the auxiliary variables. In efficient_risk() those variables are
+        # only constrained to lie below the target, so when the target is
+        # not binding they need not take their smallest feasible values and
+        # would overstate the CDaR of the returned portfolio. Including the
+        # initial cumulative return of zero matches the optimisation
+        # formulation, in which the drawdown is measured from the starting
+        # value as well as from subsequent peaks.
+        portfolio_returns = self.returns.values @ self.weights
+        cumulative_returns = np.concatenate(([0.0], np.cumsum(portfolio_returns)))
+        drawdowns = (
+            np.maximum.accumulate(cumulative_returns)[1:] - cumulative_returns[1:]
         )
-        cdar_val = cdar.value
+        cdar_val = float(_expected_shortfall(drawdowns, self._beta))
 
         if verbose:
             print("Expected annual return: {:.1f}%".format(100 * mu))
