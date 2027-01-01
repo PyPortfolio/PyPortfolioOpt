@@ -169,6 +169,44 @@ class EfficientFrontier(BaseConvexOptimizer):
 
         return returns_df
 
+    def _aligned_returns(self, returns, expected_returns):
+        """Order historical returns like the weights before using their values."""
+        returns_df = self._validate_returns(returns)
+        if not isinstance(expected_returns, pd.Series) or not isinstance(
+            returns, pd.DataFrame
+        ):
+            return returns_df
+
+        tickers, columns = expected_returns.index, returns_df.columns
+        # Pandas supplies a default RangeIndex for unlabeled inputs.
+        if any(
+            isinstance(axis, pd.RangeIndex) and axis.equals(pd.RangeIndex(len(axis)))
+            for axis in (tickers, columns)
+        ):
+            return returns_df
+
+        mismatch = (
+            "returns columns do not match expected_returns. Please check your tickers."
+        )
+        if (
+            not tickers.is_unique
+            or not columns.is_unique
+            or tickers.nlevels != columns.nlevels
+        ):
+            raise ValueError(mismatch)
+
+        if columns.identical(tickers):
+            return returns_df
+
+        order = columns.get_indexer_for(tickers)
+        if (order < 0).any():
+            raise ValueError(mismatch)
+        # Index lookups can coerce distinct labels to the same key.
+        matched = columns.take(order)
+        if not matched.is_unique or not matched.equals(tickers):
+            raise ValueError(mismatch)
+        return returns_df.iloc[:, order]
+
     def _make_weight_sum_constraint(self, is_market_neutral):
         """
         Helper method to make the weight sum constraint. If market neutral,

@@ -102,7 +102,7 @@ class EfficientSemivariance(EfficientFrontier):
             solver_options=solver_options,
         )
 
-        self.returns = self._validate_returns(returns)
+        self.returns = self._aligned_returns(returns, expected_returns)
         self.benchmark = benchmark
         self.frequency = frequency
         self._T = self.returns.shape[0]
